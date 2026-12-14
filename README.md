@@ -21,8 +21,9 @@ small admin backend that manages accounts, sub-accounts and sharing by generatin
 - **Admin backend** - generates Radicale's `users` and `rights` files, validates them with Radicale's own
   engine, keeps generations for rollback, and a rights plugin hot-reloads them without restarting Radicale
 - **Installable app (PWA)** - a service worker precaches the hash-verified app files, so the app starts
-  without a network and shows an update banner for new versions; no calendar or contact data is kept on
-  the device
+  without a network and shows an update banner for new versions. Calendar and contact data stays in memory
+  only, unless you tick "Stay signed in": then the browser also keeps a local copy of the account's data
+  (removed on sign-out, see [SECURITY.md](SECURITY.md))
 - **Small and plain** - plain JavaScript ES modules, no framework; `make dist` builds a minified tree with
   one dictionary per language
 - **i18n** - English and French, with a documented way to add languages
@@ -34,11 +35,11 @@ others use it over a network, the AGPL asks you to offer them your source. RadUI
 Radicale (GPL-3.0) and the vendored `ical.js` (MPL-2.0). Vendored code is listed in
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 
-**Status: pre-alpha.** Interfaces and file formats may still change.
+**Status: 1.0.** First stable release; see [CHANGELOG.md](CHANGELOG.md).
 
 ## Requirements
 
-- Radicale **3.9** series (tested on 3.9.0) with `htpasswd` authentication and bcrypt hashes
+- Radicale **3.9** series (tested on 3.9.3) with `htpasswd` authentication and bcrypt hashes
 - Python **3.11+** for the admin backend and CLI (3.13 tested), with the `bcrypt` module
 - nginx over HTTPS (templates provided) and systemd (units provided); fail2ban optional
 - A current evergreen browser

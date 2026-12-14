@@ -1,6 +1,6 @@
 # Security policy
 
-RadUI is pre-alpha. Run it behind HTTPS, keep it away from untrusted networks where you can, and read
+Run RadUI behind HTTPS, keep it away from untrusted networks where you can, and read
 `docs/SECURITY-MODEL.md` first.
 
 ## Known trade-offs
@@ -18,7 +18,7 @@ RadUI is pre-alpha. Run it behind HTTPS, keep it away from untrusted networks wh
 
 ## Supported versions
 
-Only the latest commit on `main` (and the latest tagged release, once there is one) gets fixes.
+Only the latest release (currently 1.0.x) and the latest commit on `main` get fixes.
 
 ## Reporting a vulnerability
 

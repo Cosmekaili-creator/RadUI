@@ -1,6 +1,6 @@
 # Contributing
 
-RadUI is pre-alpha. Bug reports, feedback and small, focused pull requests are welcome. For anything
+Bug reports, feedback and small, focused pull requests are welcome. For anything
 larger, please open an issue first so we can agree on the approach before you spend time on it.
 
 ## Ground rules

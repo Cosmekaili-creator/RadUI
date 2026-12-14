@@ -3,10 +3,13 @@
 All notable changes to this project are documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project
-intends to follow [Semantic Versioning](https://semver.org/) once it has a first release. The
-project is pre-alpha: nothing below has been released.
+follows [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
+
+## [1.0.0] - 2026-12-14
+
+First release.
 
 ### Added
 
@@ -42,8 +45,7 @@ project is pre-alpha: nothing below has been released.
 - Documentation: `docs/UPGRADE-UI.md` (deploying and rolling back a new app version), `docs/user-guide.md`.
 - nginx template: `location = <UI>/sw-manifest.js` with `Cache-Control: no-cache`.
 - Publication files: `LICENSE` (AGPL-3.0-or-later), `THIRD-PARTY-NOTICES.md`, `CONTRIBUTING.md`,
-  `SECURITY.md`, `CODE_OF_CONDUCT.md`, issue and pull request templates (placeholders to be
-  completed before publication).
+  `SECURITY.md`, `CODE_OF_CONDUCT.md`, issue and pull request templates.
 
 ### Changed
 
