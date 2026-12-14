@@ -7,14 +7,18 @@
 // perm-select (+ perm-option-none|r|rw), pw-strength (+ pw-strength-text), access-required, btn-home.
 
 import { h } from '../../ui.js';
+import { icon } from '../../widgets/icons.js';
 import { LEVELS, LEVEL_OPTION_ID, strength } from './model.js';
 
-export const typeChip = (a, t) => h('span', { class: 'tag tag--quiet', testid: 'chip-type', 'data-type': a.type || '' }, a.type === 'bot' ? t('users.type.bot') : t('users.type.person'));
-export const statusChip = (a, t) => h('span', { class: ['tag', a.disabled ? 'tag--warn' : 'tag--ok'], testid: 'chip-status', 'data-status': a.disabled ? 'disabled' : 'active' }, a.disabled ? t('users.disabled') : t('users.active'));
-export const adminChip = (a, t) => h('span', { class: ['tag', a.admin && 'tag--accent'], testid: 'chip-admin', 'data-admin': a.admin ? 'yes' : 'no' }, a.admin ? t('users.adminYes') : t('users.adminNo'));
+/** Type of an account: its icon and word (a person or a bot). */
+export const typeChip = (a, t) => h('span', { class: 'typ', testid: 'chip-type', 'data-type': a.type || '' }, icon(a.type === 'bot' ? 'bot' : 'contacts', { size: 'sm' }), h('span', null, a.type === 'bot' ? t('users.type.bot') : t('users.type.person')));
+/** Status: a dot and the word (never the colour alone). */
+export const statusChip = (a, t) => h('span', { class: ['status', a.disabled ? 'status--off' : 'status--ok'], testid: 'chip-status', 'data-status': a.disabled ? 'disabled' : 'active' }, h('span', { class: 'dot', 'aria-hidden': 'true' }), a.disabled ? t('users.disabled') : t('users.active'));
+/** Role: administrators get the accent chip, everybody else the plain word. */
+export const adminChip = (a, t) => (a.admin ? h('span', { class: 'chip chip--accent', testid: 'chip-admin', 'data-admin': 'yes' }, t('account.role.admin')) : h('span', { class: 'role', testid: 'chip-admin', 'data-admin': 'no' }, t('account.role.member')));
 
-/** The "two levels only" note (SPECS 10b-3), on every permission screen and in the sharing dialog. */
-export const limitsNote = (t) => h('aside', { class: 'notice notice--quiet', testid: 'rights-limits-note' }, h('span', null, t('perm.limits')));
+/** The "two levels only" note (SPECS 10b-3), on every permission screen and in the sharing dialog: an info line. */
+export const limitsNote = (t) => h('aside', { class: 'notice notice--quiet infoline', testid: 'rights-limits-note' }, icon('info', { size: 'sm' }), h('span', null, t('perm.limits')));
 
 /** Accounts / Permissions tabs. `active` is 'accounts' or 'permissions'. */
 export function tabs(active, t) {
@@ -30,10 +34,11 @@ export function tabs(active, t) {
 export function accessRequired({ t, login }) {
   return h(
     'section',
-    { class: 'users__denied', role: 'alert', testid: 'access-required' },
-    h('h2', { class: 'section-title' }, t('users.denied.title')),
-    h('p', null, login ? t('users.denied.text', { user: login }) : t('users.denied.textAnon')),
-    h('a', { class: 'btn btn--primary', href: '#/collections', testid: 'btn-home' }, t('nav.collections')),
+    { class: 'empty users__denied', role: 'alert', testid: 'access-required' },
+    h('img', { class: 'empty__art', src: 'icons/radui.svg', alt: '', width: 96, height: 96 }),
+    h('h2', { class: 'empty__title' }, t('users.denied.title')),
+    h('p', { class: 'empty__text' }, login ? t('users.denied.text', { user: login }) : t('users.denied.textAnon')),
+    h('div', { class: 'empty__actions' }, h('a', { class: 'btn btn--primary', href: '#/collections', testid: 'btn-home' }, t('nav.collections'))),
   );
 }
 
@@ -66,8 +71,17 @@ export function levelSelect({ t, login, owner, coll, label, value, testid = 'per
       ),
     ),
   );
-  if (onChange) sel.addEventListener('change', () => onChange(sel.value, sel));
+  paintLevel(sel);
+  sel.addEventListener('change', () => {
+    paintLevel(sel);
+    if (onChange) onChange(sel.value, sel);
+  });
   return sel;
+}
+
+/** The select takes the tint of the level it shows (none, read, read + write). Call it after setting `sel.value` from code. */
+export function paintLevel(sel) {
+  for (const l of LEVELS) sel.classList.toggle(`lvl--${l}`, sel.value === l);
 }
 
 /** Password strength meter: a bar and the word (never colour alone). `meter.set(score)`. */

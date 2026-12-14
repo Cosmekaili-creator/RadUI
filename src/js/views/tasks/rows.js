@@ -4,15 +4,20 @@
 // nodes and never rebuilds the list (same model as the calendar's event nodes, SPECS 4.1): scroll position and focus stay
 // where they are. A row whose signature did not change is not touched.
 //
-// Row: the completion button (`task-complete`, `aria-pressed`) and the link to the task (`task-open`); titles and
-// categories are text nodes only. Priority is bars plus a word, overdue is red plus "Overdue since ...", repeating tasks
-// say so in words, and a task whose parent is missing says "parent not found". Test ids: task-row (data-uid, data-href,
-// data-list, data-status, data-readonly, data-key, data-depth), task-complete, task-open, task-subtasks.
+// Row: the round completion button in the colour of its list (`task-complete`, `aria-pressed`) and the link to the task
+// (`task-open`, `aria-current` while it is the one on display); titles are text nodes only. Priority is a flag plus a word for
+// assistive technology, overdue is red plus "Overdue since ...", repeating tasks say so in words, and a task whose parent is
+// missing says "parent not found".
+//
+// Groups (REDESIGN R3b): sorted by due date, the root rows fall into overdue / today / this week / later / no due date. A group
+// header is one more keyed node of the same list (`task-group`, data-bucket): it is kept, moved, updated in place and removed
+// like the rows, so the list is still never rebuilt. Sub-tasks stay under their parent whatever their own date.
+// Test ids: task-row (data-uid, data-href, data-list, data-status, data-readonly, data-key, data-depth), task-complete, task-open,
+// task-subtasks, task-group (data-bucket), task-due, task-priority, task-repeats, task-orphan, task-context.
 
 import { h } from '../../ui.js';
-import { COLOUR_ALLOW, accessibleName, dueText, nodeAttrs, taskHash } from './common.js';
-
-const bar = () => h('span', { class: 'prio__bars', 'aria-hidden': 'true' }, h('i'), h('i'), h('i'));
+import { icon } from '../../widgets/icons.js';
+import { BUCKETS, COLOUR_ALLOW, accessibleName, bucketOf, dueText, nodeAttrs, normHref, taskHash } from './common.js';
 
 /** Why the completion button of a record is disabled: 'repeating' | 'readonly' | null. */
 export function completeBlock(rec) {
@@ -36,14 +41,16 @@ export function completeLabel(rec, t, named) {
  * @param {(href: string) => {name: string, color: string}|null} o.listOf
  * @param {(rec: object) => void} o.onComplete
  */
-export function createRowTree({ ul, t, lang = 'en', use24h = null, today = '', listOf, onComplete, showLists = true }) {
-  let cx = { t, lang, use24h, today, showLists };
+export function createRowTree({ ul, t, lang = 'en', use24h = null, today = '', listOf, onComplete, showLists = true, linkQuery = {} }) {
+  let cx = { t, lang, use24h, today, showLists, linkQuery };
   const pool = new Map(); // href -> {li, line, sub, sig}
+  const heads = new Map(); // bucket -> {li, title, count, sig}
+  let currentKey = null; // the task on display: {key, list}
 
   function signature(node, depth) {
     const r = node.rec;
     const list = listOf(r.collection) || {};
-    return JSON.stringify([r.summary, r.status, r.percent, r.priority, r.dueDay, r.due && r.due.wall, r.overdue, r.today, r.recurring, r.categories, r.readOnly, r.listReadOnly, r.routeKey, list.name, list.color, cx.showLists, node.context, node.orphan, depth, cx.lang, cx.use24h, cx.today]);
+    return JSON.stringify([r.summary, r.status, r.percent, r.priority, r.dueDay, r.due && r.due.wall, r.overdue, r.today, r.recurring, r.categories, r.readOnly, r.listReadOnly, r.routeKey, list.name, list.color, cx.showLists, node.context, node.orphan, depth, cx.lang, cx.use24h, cx.today, cx.linkQuery]);
   }
 
   function paint(node, entry, depth) {
@@ -64,33 +71,66 @@ export function createRowTree({ ul, t, lang = 'en', use24h = null, today = '', l
       'aria-disabled': block ? 'true' : null,
       'data-block': block,
       write: true,
+      vars: { allow: COLOUR_ALLOW, values: { '--cal': list.color } },
       on: { click: () => onComplete(r) },
-    }, h('span', { class: 'tick__mark', 'aria-hidden': 'true' }, r.done ? '✓' : ''));
+    }, h('span', { class: 'tick__mark', 'aria-hidden': 'true' }, r.done ? icon('check', { size: 'sm' }) : null));
     const meta = h(
       'span',
       { class: 'task__meta' },
       due.none ? null : h('span', { class: ['task__due', due.overdue && 'is-overdue'], testid: 'task-due' }, due.text),
-      r.prio !== 'none' ? h('span', { class: ['prio', `prio--${r.prio}`], testid: 'task-priority' }, bar(), tr(`tasks.prio.${r.prio}`)) : null,
       r.status === 'IN-PROCESS' ? h('span', { class: 'tag' }, r.percent !== null && r.percent !== undefined ? tr('tasks.inProgressPct', { n: r.percent }) : tr('tasks.state.IN-PROCESS')) : null,
       r.status === 'CANCELLED' ? h('span', { class: 'tag' }, tr('tasks.state.CANCELLED')) : null,
-      r.recurring ? h('span', { class: 'tag', testid: 'task-repeats' }, h('span', { 'aria-hidden': 'true' }, '↻ '), tr('tasks.repeats')) : null,
-      r.categories.map((c) => h('span', { class: 'tag tag--quiet' }, h('bdi', null, c))),
-      cx.showLists && list.name ? h('span', { class: 'task__list' }, h('span', { class: 'dot', 'aria-hidden': 'true', vars: { allow: COLOUR_ALLOW, values: { '--cal': list.color } } }), h('bdi', null, list.name)) : null,
+      r.recurring ? h('span', { class: 'tag', testid: 'task-repeats' }, icon('repeat', { size: 'sm' }), tr('tasks.repeats')) : null,
+      cx.showLists && list.name ? h('span', { class: 'task__list' }, h('span', { class: 'dot', 'aria-hidden': 'true', vars: { allow: COLOUR_ALLOW, values: { '--dot': list.color } } }), h('bdi', null, list.name)) : null,
       node.orphan ? h('span', { class: 'tag tag--warn', testid: 'task-orphan' }, tr('tasks.parentMissing')) : null,
       node.context ? h('span', { class: 'tag tag--quiet', testid: 'task-context' }, tr('tasks.context')) : null,
     );
+    // the flag at the right edge; its words are for assistive technology and for the tests (the link's own name says the priority too)
+    const flag = r.prio !== 'none' ? h('span', { class: ['prio', `prio--${r.prio}`], testid: 'task-priority', title: tr(`tasks.prio.${r.prio}`) }, icon('flag', { size: 'sm' }), h('span', { class: 'visually-hidden' }, tr(`tasks.prio.${r.prio}`))) : null;
     const link = h(
       'a',
-      { class: 'task__main', href: taskHash(r.routeKey, { list: r.collection }), testid: 'task-open', 'aria-label': accessibleName(r, { t: tr, due, listName: cx.showLists ? list.name : '' }) },
-      h('span', { class: 'task__title' }, h('bdi', null, named)),
-      meta,
+      { class: 'task__main', href: taskHash(r.routeKey, { list: r.collection, ...cx.linkQuery }), testid: 'task-open', 'aria-label': accessibleName(r, { t: tr, due, listName: cx.showLists ? list.name : '' }) },
+      h('span', { class: 'task__text' }, h('span', { class: 'task__title' }, h('bdi', null, named)), meta),
+      flag,
     );
     entry.line.replaceChildren(tick, link);
     const attrs = nodeAttrs(r);
     for (const [k, v] of Object.entries(attrs)) entry.li.setAttribute(k, v);
     entry.li.setAttribute('data-depth', String(depth));
     entry.li.className = ['task', r.done && 'is-done', r.overdue && 'is-overdue', node.context && 'is-context', block && 'is-blocked'].filter(Boolean).join(' ');
+    entry.key = r.routeKey;
+    entry.list = r.collection;
+    mark(entry);
     entry.sub.setAttribute('aria-label', tr('tasks.subtasksOf', { name: named }));
+  }
+
+  /** Mark the row that is on display (a class on the row, aria-current on its link); repainting keeps it through here. */
+  function mark(entry) {
+    const on = currentKey !== null && entry.key === currentKey.key && sameList(entry.list, currentKey.list);
+    entry.li.classList.toggle('is-current', on);
+    const link = entry.line.querySelector('[data-testid="task-open"]');
+    if (link) {
+      if (on) link.setAttribute('aria-current', 'page');
+      else link.removeAttribute('aria-current');
+    }
+  }
+  const sameList = (a, b) => !b || normHref(a) === normHref(b);
+
+  /** A group header: one keyed node per group, drawn once and then only updated. */
+  function head(bucket, n) {
+    let e = heads.get(bucket);
+    if (!e) {
+      const title = h('h2', { class: 'tgroup__title' });
+      const li = h('li', { class: 'tgroup', testid: 'task-group', 'data-bucket': bucket }, title);
+      e = { li, title, sig: null };
+      heads.set(bucket, e);
+    }
+    const sig = `${cx.lang}|${n}`;
+    if (e.sig !== sig) {
+      e.sig = sig;
+      e.title.replaceChildren(h('span', null, cx.t(`tasks.bucket.${bucket}`)), h('span', { class: 'tgroup__count' }, String(n)));
+    }
+    return e.li;
   }
 
   function create(r) {
@@ -117,10 +157,11 @@ export function createRowTree({ ul, t, lang = 'en', use24h = null, today = '', l
     },
     /**
      * @param {object[]} roots buildTree(...).roots
-     * @param {{busy?: Set<string>, doc?: object}} [opts]
+     * @param {{busy?: Set<string>, doc?: object, groups?: {today: string, weekEnd: string}|null}} [opts] `groups` puts the
+     *   root rows under the group headers of their due date (sorted by due date); null leaves the list flat
      * @returns {{added: number, removed: number, replaced: number}}
      */
-    sync(roots, { busy = new Set(), doc = null } = {}) {
+    sync(roots, { busy = new Set(), doc = null, groups = null } = {}) {
       const stat = { added: 0, removed: 0, replaced: 0 };
       const seen = new Set();
       const active = doc ? doc.activeElement : null;
@@ -135,9 +176,28 @@ export function createRowTree({ ul, t, lang = 'en', use24h = null, today = '', l
         }
       }
       const before = [...ul.querySelectorAll('[data-testid="task-row"]')].map((li) => li.getAttribute('data-href'));
+      const usedHeads = new Set();
       const build = (nodes, box, depth) => {
         const lis = [];
-        for (const node of nodes) {
+        let order = nodes;
+        let bucketOfNode = null;
+        let counts = null;
+        if (depth === 0 && groups) {
+          bucketOfNode = new Map(nodes.map((n) => [n, bucketOf(n.rec, groups)]));
+          counts = new Map(BUCKETS.map((b) => [b, 0]));
+          for (const b of bucketOfNode.values()) counts.set(b, counts.get(b) + 1);
+          order = BUCKETS.flatMap((b) => nodes.filter((n) => bucketOfNode.get(n) === b));
+        }
+        let lastBucket = null;
+        for (const node of order) {
+          if (bucketOfNode) {
+            const b = bucketOfNode.get(node);
+            if (b !== lastBucket) {
+              lis.push(head(b, counts.get(b)));
+              usedHeads.add(b);
+              lastBucket = b;
+            }
+          }
           const href = node.rec.href;
           seen.add(href);
           let entry = pool.get(href);
@@ -161,6 +221,7 @@ export function createRowTree({ ul, t, lang = 'en', use24h = null, today = '', l
         nodes.forEach((node) => build(node.children, pool.get(node.rec.href).sub, depth + 1));
       };
       build(roots, ul, 0);
+      for (const b of [...heads.keys()]) if (!usedHeads.has(b)) heads.delete(b);
       for (const [href, e] of [...pool]) {
         if (seen.has(href)) continue;
         if (e.li.parentNode) e.li.parentNode.removeChild(e.li);
@@ -186,13 +247,23 @@ export function createRowTree({ ul, t, lang = 'en', use24h = null, today = '', l
       }
       return stat;
     },
+    /** The task on display (its route key and list), or null: its row is marked, the others are not. */
+    setCurrent(key, list) {
+      const next = key ? { key, list: list || '' } : null;
+      if ((next && currentKey && next.key === currentKey.key && next.list === currentKey.list) || (!next && !currentKey)) return;
+      currentKey = next;
+      for (const e of pool.values()) mark(e);
+    },
     nodeOf: (href) => (pool.has(href) ? pool.get(href).li : null),
+    headOf: (bucket) => (heads.has(bucket) ? heads.get(bucket).li : null),
     get size() {
       return pool.size;
     },
     clear() {
       for (const e of pool.values()) if (e.li.parentNode) e.li.parentNode.removeChild(e.li);
+      for (const e of heads.values()) if (e.li.parentNode) e.li.parentNode.removeChild(e.li);
       pool.clear();
+      heads.clear();
     },
   };
   return api;

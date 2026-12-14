@@ -174,6 +174,12 @@ def v_proppatch(m, u, path):
 
 
 def v_move(m, u, src, dst, kind="item"):
+    """MOVE of an item needs ``w`` on source and destination. A collection
+    also needs ``D`` on the source (Radicale's rule with
+    ``permit_delete_collection = False``: the source path disappears); the
+    rights plugin then refuses the move itself (405, see FIXED_OK)."""
     pre = check(m, u, "w", src) and check(m, u, "w", dst)
-    return Verdict(pre, check(m, u, "w", src, kind)
-                   and check(m, u, "w", dst, kind))
+    full = check(m, u, "w", src, kind) and check(m, u, "w", dst, kind)
+    if kind == "tagged":
+        full = full and "D" in _letters(m, u, src)
+    return Verdict(pre, full)

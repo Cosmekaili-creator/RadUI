@@ -12,7 +12,7 @@
 // space. Scenarios that change data make their own calendar through DAV (random name) and look only at their own
 // events in 2027, so no scenario depends on another and any one can be run alone.
 import {
-  assertClean, check, dav, davGet, davPut, en, fr, go, lineDiff, listItems, openPage, overflow, pageChecks, ready, shot,
+  act, assertClean, check, dav, davGet, davPut, en, fr, go, lineDiff, listItems, openPage, openSearch, overflow, pageChecks, pick, picked, ready, shot,
   shotViewport, signIn, sleep, spec, tid, uniq, unfold,
 } from '../lib/common.mjs';
 import { dataRequests } from '../lib/session.mjs';
@@ -69,7 +69,8 @@ const todayParis = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Pa
 // ------------------------------------------------------------------------------------------------ browser
 /** A context in Europe/Paris, 24-hour clock, Monday first (preferences of the login, set before the page loads). */
 async function open(browser, { user = 'alice', prefs = {}, zone = null, ...rest } = {}) {
-  const o = await openPage(browser, { timezoneId: 'Europe/Paris', ...rest });
+  // 1600 px wide: the calendar panel is a column from 1440 px (below it is an overlay, covered by its own checks)
+  const o = await openPage(browser, { w: 1600, h: 900, timezoneId: 'Europe/Paris', ...rest });
   const all = { 'cal.use24h': true, 'cal.firstWeekday': 1, ...prefs };
   await o.ctx.addInitScript(({ login, all, zone }) => {
     try {
@@ -94,6 +95,16 @@ async function calReady(page, timeout = 30000) {
 async function openCal(page, view, date, extra = '') {
   await go(page, calHash(view, date, extra));
   await calReady(page);
+}
+/** "Go to date": the period button opens the date picker; pick the year, the month, then the day. */
+async function jumpTo(page, iso) {
+  const [y, m] = iso.split('-');
+  await tid(page, 'cal-jump').click();
+  await tid(page, 'cal-jump-picker-year').waitFor({ timeout: 10000 });
+  await tid(page, 'cal-jump-picker-year').fill(String(Number(y)));
+  await tid(page, 'cal-jump-picker-year').press('Tab');
+  await tid(page, 'cal-jump-picker-month').selectOption(String(Number(m)));
+  await page.locator(`[data-testid="cal-jump-picker-day"][data-date="${iso}"]`).click();
 }
 const chipsOf = (page, scope = '') => page.$$eval(`${scope} ${CHIP}`.trim(), (ns) => ns.map((n) => ({ key: n.dataset.key, uid: n.dataset.uid, cal: n.dataset.calendar, occ: n.dataset.occurrence, ro: n.dataset.readonly, off: n.classList.contains('is-off'), name: n.getAttribute('aria-label') || '', time: (n.querySelector('.chip__time') || {}).textContent || '', title: (n.querySelector('.chip__title') || {}).textContent || '' })));
 const liveKeys = async (page, scope = '') => [...new Set((await chipsOf(page, scope)).filter((c) => !c.off).map((c) => c.key))];
@@ -160,6 +171,7 @@ scenarios.views = async (browser) => {
     await tid(page, 'view-month').click();
     await page.waitForFunction(() => location.hash.startsWith('#/calendar/month/2026-11-16'));
     await calReady(page);
+    await tid(page, 'month-grid').waitFor({ timeout: 10000 }).catch(() => {}); // the grid is drawn a tick after the hash change
     check(await tid(page, 'month-grid').isVisible(), 'view-month shows the month grid');
     const cell18 = page.locator('[data-testid="month-cell"][data-date="2026-11-18"]');
     check((await cell18.locator(`${CHIP}`).count()) === 4 && /^1 more/.test((await cell18.getByTestId('month-more').textContent()).trim()), 'a day with four events shows three chips and "1 more"', await cell18.getByTestId('month-more').textContent());
@@ -180,26 +192,25 @@ scenarios.views = async (browser) => {
     check((await statusOf(page)).includes('Nov'), 'the agenda status line names its period', await statusOf(page));
     await pageChecks(page, watch, 'agenda desktop');
     // jump to a date
-    await tid(page, 'cal-jump-input').fill('2027-01-15');
-    await tid(page, 'cal-jump-input').press('Enter');
+    await jumpTo(page, '2027-01-15');
     await page.waitForFunction(() => location.hash.startsWith('#/calendar/agenda/2027-01-15'), null, { timeout: 15000 });
-    check(true, 'the "go to date" field moves the period (hash updated)');
+    check(true, 'the date picker of the period button moves the period (hash updated)');
     // today
     await tid(page, 'cal-today').click();
     await page.waitForFunction((d) => location.hash.includes(d), todayParis(), { timeout: 15000 });
     check(true, 'Today goes to the current date in the display zone', todayParis());
     // search
     await openCal(page, 'week', '2026-11-16');
-    await tid(page, 'cal-search').fill('flight');
+    await (await openSearch(page, 'cal-search')).fill('flight');
     await page.waitForFunction(() => location.hash.includes('q=flight'), null, { timeout: 10000 });
     await page.waitForSelector('[data-testid="search-results"] [data-testid="event-row"]');
     const found = await page.$$eval('[data-testid="search-results"] [data-testid="event-row"]', (ns) => ns.map((n) => n.dataset.uid));
     check(found.length === 1 && found[0] === 'e2e-flight', 'search finds the event by a word of its title (results as an agenda list)', found.join(','));
     check(/“flight”/.test(await statusOf(page)), 'the status line says what was searched', await statusOf(page));
-    await tid(page, 'cal-search').fill('zzzz-nothing');
+    await (await openSearch(page, 'cal-search')).fill('zzzz-nothing');
     await tid(page, 'cal-no-match').waitFor({ state: 'visible', timeout: 10000 });
     check((await tid(page, 'cal-no-match').textContent()).trim() === en['cal.noMatch'], 'search without a result says so in text');
-    await tid(page, 'cal-search').fill('');
+    await (await openSearch(page, 'cal-search')).fill('');
     await page.waitForFunction(() => !location.hash.includes('q='), null, { timeout: 10000 });
     await tid(page, 'week-grid').waitFor();
     check(true, 'clearing the search returns to the grid');
@@ -324,6 +335,7 @@ scenarios.birthdays = async (browser) => {
     // detail and link to the contact
     await chipOf(page, 'e2e-bday-ada').click();
     await tid(page, 'event-detail').waitFor({ timeout: 20000 });
+    check(/^#\/calendar\/.*ev=/.test(await page.evaluate(() => location.hash)) && (await tid(page, 'event-panel').isVisible()) && (await tid(page, 'btn-open-contact').count()) === 1, 'desktop: a click on a birthday chip opens the detail panel (with "Open contact"), not the page', await page.evaluate(() => location.hash));
     check((await tid(page, 'event-detail').getAttribute('data-virtual')) === 'true' && /Turns 41/.test(await tid(page, 'event-age').textContent()) && (await tid(page, 'btn-edit-event').count()) === 0, 'a birthday opens a small read-only detail with the age and no edit button');
     await tid(page, 'btn-open-contact').click();
     await page.waitForFunction(() => location.hash.startsWith('#/contacts/'), null, { timeout: 15000 });
@@ -346,7 +358,7 @@ scenarios.timezones = async (browser) => {
     const log = dataRequests(page);
     await openCal(page, 'week', '2026-11-16');
     await page.waitForSelector(`${CHIP}[data-uid="e2e-flight"]`);
-    check((await page.locator('.tgrid__zone').first().textContent()).trim() === 'Europe/Paris', 'the week grid names its display zone (the browser zone by default)');
+    check((await page.locator('.tgrid__zone').first().getAttribute('data-zone')) === 'Europe/Paris', 'the week grid names its display zone (the browser zone by default)');
     const t0 = (await chipsOf(page)).find((c) => c.uid === 'e2e-flight').time;
     check(t0 === '10:00', 'the flight starts at 10:00 Paris time in a Paris display', t0);
     const mark = log.length;
@@ -355,7 +367,7 @@ scenarios.timezones = async (browser) => {
     await tid(page, 'field-zone-search').fill('kathmandu');
     await page.locator('[data-testid="zone-option"][data-id="Asia/Kathmandu"]').click();
     await tid(page, 'zone-picker').waitFor({ state: 'detached' });
-    await page.waitForFunction(() => document.querySelector('.tgrid__zone').textContent.trim() === 'Asia/Kathmandu');
+    await page.waitForFunction(() => document.querySelector('.tgrid__zone').dataset.zone === 'Asia/Kathmandu');
     const t1 = (await chipsOf(page)).find((c) => c.uid === 'e2e-flight').time;
     check(t1 === '14:45', 'the same event is drawn at 14:45 in Kathmandu (+5:45)', t1);
     check(/Asia\/Kathmandu/.test((await tid(page, 'status-text').textContent())), 'the shell status says the zone changed', await tid(page, 'status-text').textContent());
@@ -470,6 +482,8 @@ scenarios.create = async (browser) => {
     const before2 = await listItems('alice', cal.href);
     await openForm(page, newHash(`date=2027-04-05&cal=${enc(cal.href)}`));
     await tid(page, 'field-title').fill('E2E offsite');
+    await tid(page, 'event-zone-change').click(); // the zone pickers unfold from the zone line first, so that hiding them is a real change
+    check(await tid(page, 'field-tz-start').isVisible(), 'the zone line opens the two zone pickers');
     await tid(page, 'field-allday').check();
     check(!(await tid(page, 'field-start-time-input').isVisible()) && !(await tid(page, 'field-tz-start').isVisible()), 'ticking "All day" hides the times and zones');
     await fillDate(page, 'end', '2027-04-07');
@@ -542,6 +556,7 @@ scenarios['recurring-create'] = async (browser) => {
     await tid(page, 'field-title').fill('E2E weekly sync');
     await fillTime(page, 'start', '14:00');
     await fillTime(page, 'end', '15:00');
+    await act(page, 'event-zone-change'); // the zones are folded under "Change time zone"
     await tid(page, 'field-tz-start').click();
     await tid(page, 'zone-picker').waitFor();
     await tid(page, 'field-zone-search').fill('new york');
@@ -581,6 +596,8 @@ async function openOccurrence(page, cal, uid, weekDate, occPrefix) {
   await openCal(page, 'week', weekDate);
   await chipOf(page, uid, occPrefix).click();
   await tid(page, 'event-detail').waitFor({ timeout: 20000 });
+  // desktop: the chip opens the detail panel over the Agenda (Edit is then the dialog, Delete and Move act in place)
+  check(/^#\/calendar\/week\/.*ev=/.test(await page.evaluate(() => location.hash)) && (await tid(page, 'event-panel').isVisible()), 'a click on a chip opens the detail panel, not the event page', await page.evaluate(() => location.hash));
 }
 
 scenarios['series-this-following'] = async (browser) => {
@@ -667,7 +684,7 @@ scenarios['series-delete'] = async (browser) => {
   const href = await put(cal, u, seriesText({ uid: u, summary: 'S4 base' }));
   const { ctx, page, watch } = await open(browser);
   try {
-    const leftCalendar = () => page.waitForFunction(() => !location.hash.startsWith('#/events/'), null, { timeout: 20000 });
+    const leftCalendar = () => page.waitForFunction(() => !location.hash.startsWith('#/events/') && !/[?&]ev=/.test(location.hash), null, { timeout: 20000 }); // the panel closes once the delete is done
     // the first occurrence has no "following"; the delete dialog focuses Cancel
     await openOccurrence(page, cal, u, '2027-01-04', '2027-01-04');
     await tid(page, 'btn-delete-event').click();
@@ -862,7 +879,9 @@ scenarios.settings = async (browser) => {
     check((await tid(page, 'settings-first-weekday').inputValue()) === '1', 'the Settings calendar section shows the first weekday');
     await tid(page, 'settings-first-weekday').selectOption('7');
     check(/saved/i.test(await tid(page, 'settings-cal-status').textContent()), 'a change is confirmed in a status line', await tid(page, 'settings-cal-status').textContent());
-    await tid(page, 'settings-24h').selectOption('12');
+    check((await picked(page, 'settings-24h')) === '24', 'the clock segments show the stored 24 h choice');
+    await pick(page, 'settings-24h', '12');
+    check((await picked(page, 'settings-24h')) === '12', 'the clock segments show the choice');
     await go(page, calHash('month', '2026-11-16'));
     await calReady(page);
     check((await page.locator('.month__dow').first().getAttribute('aria-label')) === 'Sunday', 'the first weekday applies without a reload (month starts on Sunday)');
@@ -872,7 +891,7 @@ scenarios.settings = async (browser) => {
     check(t12 && /^\d{1,2}:\d{2}\s?(AM|PM)$/.test(t12.time.trim()), 'the 12-hour clock applies to the chips', t12 && t12.time);
     await go(page, '#/settings');
     await tid(page, 'settings-calendar').waitFor();
-    await tid(page, 'settings-24h').selectOption('24');
+    await pick(page, 'settings-24h', '24');
     await tid(page, 'settings-first-weekday').selectOption('1');
     await tid(page, 'settings-birthdays').uncheck();
     await go(page, calHash('week', '2026-11-16'));
@@ -890,6 +909,14 @@ scenarios.settings = async (browser) => {
     await calReady(page);
     const ny = (await chipsOf(page)).find((c) => c.title === 'Single 17');
     check(ny && ny.time === '05:00', 'the display zone of Settings applies to the calendar (11:00 Paris = 05:00 New York)', ny && ny.time);
+    // appearance: the theme and language segments of Settings and of the account menu are one preference
+    await go(page, '#/settings');
+    await tid(page, 'settings-appearance').waitFor();
+    await pick(page, 'settings-theme', 'dark');
+    check(await page.evaluate(() => document.documentElement.getAttribute('data-theme')) === 'dark' && (await picked(page, 'theme-select')) === 'dark', 'the theme chosen in Settings is applied and shown by the account menu');
+    await pick(page, 'theme-select', 'auto');
+    check((await tid(page, 'settings-theme').getAttribute('data-value')) === 'auto', 'the theme chosen in the account menu is shown by Settings');
+    check((await tid(page, 'settings-stay').count()) === 1 && (await tid(page, 'settings-stay').getAttribute('data-value')) === 'off', 'the "stay signed in" status shows this session only');
     await assertClean(page, watch, 'settings');
   } finally {
     await ctx.close();
@@ -947,18 +974,21 @@ scenarios.operability = async (browser) => {
     await chipOf(page, 'e2e-flight').focus();
     await page.keyboard.press('Enter');
     await tid(page, 'event-detail').waitFor({ timeout: 20000 });
-    check((await page.evaluate(() => document.activeElement.dataset.testid)) === 'event-title', 'keyboard: a view link, a day link and an event chip lead on; the detail focuses its title');
+    check((await page.evaluate(() => document.activeElement.dataset.testid)) === 'event-title' && /^#\/calendar\/day\/.*ev=/.test(await page.evaluate(() => location.hash)) && (await tid(page, 'event-panel').isVisible()), 'keyboard: a view link, a day link and Enter on an event chip lead on; the detail is the panel and focuses its title', await page.evaluate(() => location.hash));
     await tid(page, 'btn-edit-event').focus();
     await page.keyboard.press('Enter');
     await page.getByTestId('event-form').waitFor();
+    check((await tid(page, 'event-overlay').count()) === 1, 'keyboard: Edit opens the form as the dialog over the Agenda');
     await pageChecks(page, watch, 'event form desktop');
     await leaveForm(page);
+    await tid(page, 'event-overlay').waitFor({ state: 'detached', timeout: 10000 });
+    check(await page.evaluate(() => document.activeElement && document.activeElement.getAttribute('data-testid') === 'event-chip' && document.activeElement.dataset.uid === 'e2e-flight'), 'keyboard: closing the edit form puts the focus on the chip that was activated');
     // URLs are the state
     await go(page, calHash('month', '2026-11-16', '?q=flight'));
     await calReady(page);
     await page.reload();
     await calReady(page);
-    check((await page.evaluate(() => location.hash)).includes('q=flight') && (await tid(page, 'cal-search').inputValue()) === 'flight', 'a reload restores view, date and search from the URL');
+    check((await page.evaluate(() => location.hash)).includes('q=flight') && (await (await openSearch(page, 'cal-search')).inputValue()) === 'flight', 'a reload restores view, date and search from the URL');
     await go(page, calHash('week', '2026-11-16'));
     await calReady(page);
     await pageChecks(page, watch, 'week desktop');
@@ -987,10 +1017,20 @@ scenarios.phone = async (browser) => {
     await pageChecks(page, watch, 'month phone', { skip: ['contrast'] });
     await tid(page, 'cal-list-toggle').click();
     check((await tid(page, 'cal-list-toggle').getAttribute('aria-expanded')) === 'true' && await toggleOf(page, 'e2e-work').isVisible(), 'phone: the calendar list opens as a sheet');
-    await tid(page, 'cal-list-toggle').click();
+    // the sheet is anchored to the bottom edge and spans the width (a bottom sheet, not a floating box)
+    const rect = await tid(page, 'calendar-list').evaluate((el) => { const r = el.getBoundingClientRect(); return { bottom: r.bottom, width: r.width, top: r.top, ih: innerHeight, iw: innerWidth }; });
+    check(rect.bottom === rect.ih && rect.width === rect.iw && rect.top > 100, 'phone: the calendar list is a bottom sheet (bottom edge, full width, not full height)', JSON.stringify(rect));
+    check(await page.evaluate(() => document.querySelector('[data-testid="calendar-screen"] .ag__main').inert === true), 'phone: the page behind the sheet is inert');
+    await tid(page, 'cal-panel-close').click();
+    check(!(await tid(page, 'calendar-list').isVisible()), 'phone: the sheet closes with its close button');
     await openCal(page, 'week', '2026-11-16');
     check((await tid(page, 'week-day').count()) === 3, 'phone: the week shows three days');
     await overflow(page, 'week phone');
+    await page.waitForSelector(`${CHIP}[data-uid="e2e-flight"]`, { timeout: 20000 });
+    await chipOf(page, 'e2e-flight').click();
+    await tid(page, 'event-detail').waitFor({ timeout: 20000 });
+    check(/^#\/events\//.test(await page.evaluate(() => location.hash)) && (await tid(page, 'event-panel').count()) === 0, 'phone: a tap on a chip opens the event page (no side panel)', await page.evaluate(() => location.hash));
+    await openCal(page, 'week', '2026-11-16');
     await go(page, detailHash('e2e-flight', WORK));
     await tid(page, 'event-detail').waitFor({ timeout: 20000 });
     check(await tid(page, 'btn-back').isVisible(), 'phone: the detail is a page with a back link');
@@ -1032,3 +1072,147 @@ scenarios['french-dark'] = async (browser) => {
   }
 };
 
+
+// ======================================================================================== the form over the Agenda (R6)
+// On a wide viewport the event form is a modal dialog over the calendar, which stays mounted: opening and closing it must not redraw or
+// reload the Agenda (same grid node, same scroll, no multiget), the leave guard asks for every way out (Escape, X, scrim, Cancel), the
+// focus goes back to where it came from, a deep link opens the dialog over a fresh Agenda, and a phone keeps the full page.
+scenarios.overlay = async (browser) => {
+  const { ctx, page, watch } = await open(browser);
+  const multigets = [];
+  page.on('request', (r) => {
+    if (r.method() === 'REPORT' && /multiget/.test(r.postData() || '')) multigets.push(r.url());
+  });
+  try {
+    await openCal(page, 'week', '2026-11-16');
+    await page.waitForSelector(`${CHIP}[data-uid="e2e-flight"]`);
+    await page.evaluate(() => {
+      window.__grid = document.querySelector('[data-testid="week-grid"]');
+      document.querySelector('[data-testid="time-scroller"]').scrollTop = 321;
+      window.__chip = document.querySelector('[data-testid="event-chip"]');
+    });
+    const behind = () => page.evaluate(() => ({ grid: document.querySelector('[data-testid="week-grid"]') === window.__grid, top: document.querySelector('[data-testid="time-scroller"]').scrollTop, chip: window.__chip.isConnected }));
+    const insideDialog = () => page.evaluate(() => document.querySelector('[data-testid="event-overlay"]').contains(document.activeElement));
+    const notBehind = () => page.evaluate(() => { const a = document.activeElement; return !a || a === document.body || document.querySelector('[data-testid="event-overlay"]').contains(a); });
+    const mark = multigets.length;
+
+    // ---- new event from the toolbar
+    await tid(page, 'btn-new-event').click();
+    await tid(page, 'event-overlay').waitFor({ state: 'visible', timeout: 20000 });
+    await page.getByTestId('event-form').waitFor({ timeout: 20000 });
+    check(/^#\/events\/new\?/.test(await page.evaluate(() => location.hash)), 'the route of the form is the same as before');
+    let b = await behind();
+    check(b.grid && b.top === 321 && b.chip, 'opening the form leaves the Agenda as it was: the same grid node, the same scroll, the same chips', JSON.stringify(b));
+    check(await tid(page, 'event-overlay').evaluate((d) => d.matches(':modal')), 'the form is a modal dialog (the page behind is inert)');
+    check(await insideDialog(), 'the focus is inside the dialog when it opens');
+    let kept = true;
+    for (let i = 0; i < 25; i++) {
+      await page.keyboard.press('Tab');
+      if (!(await notBehind())) kept = false;
+    }
+    check(kept, 'Tab never reaches the page behind the dialog (25 presses)');
+    await tid(page, 'field-title').fill('Overlay guard');
+    // every way out of a dirty form asks first
+    for (const [how, go1] of [
+      ['Escape', () => page.keyboard.press('Escape')],
+      ['the X button', () => tid(page, 'event-overlay-x').click()],
+      ['a click on the scrim', () => page.mouse.click(4, 450)],
+    ]) {
+      await go1();
+      await tid(page, 'dialog-discard-changes').waitFor({ state: 'visible', timeout: 10000 });
+      check((await tid(page, 'event-overlay').count()) === 1 && (await tid(page, 'dialog-discard-changes').evaluate((d) => d.matches(':modal'))), `${how}: the discard question stacks above the dialog and the form stays`);
+      await tid(page, 'dialog-keep-editing').click();
+      await tid(page, 'dialog-discard-changes').waitFor({ state: 'detached', timeout: 10000 });
+      check((await tid(page, 'field-title').inputValue()) === 'Overlay guard' && (await insideDialog()), `${how}: "keep editing" leaves the form and its input as they were`);
+    }
+    // keyboard only (R6 QC M2): Escape three times on a dirty form. The browser does not let a second Escape cancel the dialog again,
+    // it closes it; the overlay must not come back on top of the discard question that the first Escape opened
+    for (let i = 0; i < 3; i += 1) {
+      await page.keyboard.press('Escape');
+      await page.waitForTimeout(200);
+    }
+    await tid(page, 'dialog-discard-changes').waitFor({ state: 'visible', timeout: 10000 });
+    const stack = await page.evaluate(() => [...document.querySelectorAll('dialog')].filter((d) => d.open).map((d) => ({ id: d.dataset.testid, modal: d.matches(':modal'), top: d === document.elementFromPoint(innerWidth / 2, innerHeight / 2)?.closest('dialog') })));
+    check(stack.some((d) => d.id === 'dialog-discard-changes' && d.modal && d.top), 'Escape x3: the discard question is the topmost modal dialog', JSON.stringify(stack));
+    await tid(page, 'dialog-keep-editing').click();
+    await tid(page, 'dialog-discard-changes').waitFor({ state: 'detached', timeout: 10000 });
+    await tid(page, 'event-overlay').waitFor({ state: 'visible', timeout: 10000 });
+    check((await tid(page, 'event-overlay').evaluate((d) => d.open && d.matches(':modal'))) && (await tid(page, 'field-title').inputValue()) === 'Overlay guard' && (await insideDialog()), 'Escape x3: "keep editing" works, the dialog is modal again with the form as it was', JSON.stringify(await page.evaluate(() => location.hash)));
+    await tid(page, 'event-cancel').click();
+    await tid(page, 'dialog-discard').click();
+    await tid(page, 'event-overlay').waitFor({ state: 'detached', timeout: 10000 });
+    check(await page.evaluate(() => location.hash) === calHash('week', '2026-11-16'), 'discarding returns to the Agenda as it was', await page.evaluate(() => location.hash));
+    b = await behind();
+    check(b.grid && b.top === 321 && b.chip, 'closing the form leaves the Agenda as it was: the same grid node, the same scroll', JSON.stringify(b));
+    check(await page.evaluate(() => document.activeElement && document.activeElement.getAttribute('data-testid') === 'btn-new-event'), 'the focus goes back to "New event"');
+    check(multigets.length === mark, 'opening and closing the form fetched nothing (no multiget)', String(multigets.length - mark));
+
+    // ---- edit from the detail panel (opened by its link: a chip leads to the event page): a clean form closes at once
+    await go(page, calHash('week', '2026-11-16', `?ev=e2e-flight&cal=${enc(WORK)}&occ=single`));
+    await tid(page, 'event-detail').waitFor({ timeout: 20000 });
+    await page.evaluate(() => { window.__grid = document.querySelector('[data-testid="week-grid"]'); });
+    await act(page, 'btn-edit-event');
+    await tid(page, 'event-overlay').waitFor({ state: 'visible', timeout: 20000 });
+    await page.getByTestId('event-form').waitFor();
+    check((await tid(page, 'event-form').getAttribute('data-mode')) === 'edit' && (await tid(page, 'field-title').inputValue()) !== '', 'the edit form opens over the Agenda, filled');
+    check((await behind()).grid, 'the Agenda behind the edit form is the same grid node');
+    await page.keyboard.press('Escape');
+    await tid(page, 'event-overlay').waitFor({ state: 'detached', timeout: 10000 });
+    check((await tid(page, 'dialog-discard-changes').count()) === 0, 'a form that changed nothing closes without a question');
+    check(/^#\/calendar\/week\/2026-11-16\?.*ev=/.test(await page.evaluate(() => location.hash)) && (await tid(page, 'event-detail').count()) === 1, 'closing an edit returns to the Agenda with the event detail open', await page.evaluate(() => location.hash));
+    check(await page.evaluate(() => document.activeElement && document.activeElement.getAttribute('data-testid') === 'btn-edit-event'), 'the focus goes back to the button that opened the form (the detail\'s Edit)');
+    check(multigets.length === mark, 'the edit round trip fetched nothing either', String(multigets.length - mark));
+    await pageChecks(page, watch, 'agenda after the overlay');
+
+    // ---- a chip opens the detail panel on a desktop (R6 QC M1); the link itself stays the page for a new tab
+    await go(page, calHash('week', '2026-11-16'));
+    await calReady(page);
+    const hist = await page.evaluate(() => history.length);
+    await chipOf(page, 'e2e-flight').click();
+    await tid(page, 'event-detail').waitFor({ timeout: 20000 });
+    const hashNow = await page.evaluate(() => location.hash);
+    check(/^#\/calendar\/week\/2026-11-16\?.*ev=/.test(hashNow) && !hashNow.includes('#/events/') && (await tid(page, 'event-panel').isVisible()) && (await tid(page, 'event-screen').count()) === 0, 'desktop: a click on a chip opens the detail panel over the Agenda (no event page)', hashNow);
+    check((await page.evaluate(() => history.length)) === hist + 1, 'the first open is a history entry (Back closes the panel)');
+    await shotViewport(page, 'agenda-detail-panel-desktop-light-en');
+    check((await chipOf(page, 'e2e-flight').getAttribute('href')).startsWith('#/events/'), 'the chip stays a link to the event page (new tab, copy link)');
+    const modified = await page.evaluate(() => new Promise((res) => {
+      const onClick = (e) => { window.removeEventListener('click', onClick); res(e.defaultPrevented); e.preventDefault(); }; // after the screen's handler: no real new tab
+      window.addEventListener('click', onClick);
+      document.querySelector('[data-testid="event-chip"][data-uid="e2e-flight"]').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, button: 0, ctrlKey: true }));
+    }));
+    check(modified === false && (await page.evaluate(() => location.hash)) === hashNow, 'a ctrl-click is left to the browser (the page link)');
+    await act(page, 'btn-edit-event');
+    await tid(page, 'event-overlay').waitFor({ state: 'visible', timeout: 20000 });
+    await page.getByTestId('event-form').waitFor({ timeout: 20000 });
+    await shotViewport(page, 'event-overlay-edit-desktop-light-en');
+    await page.keyboard.press('Escape');
+    await tid(page, 'event-overlay').waitFor({ state: 'detached', timeout: 10000 });
+    check(await page.evaluate(() => document.activeElement && document.activeElement.getAttribute('data-testid') === 'event-chip' && document.activeElement.dataset.uid === 'e2e-flight'), 'closing an edit that was started from a chip puts the focus back on that chip');
+
+    // ---- a deep link: the dialog opens over a fresh Agenda at the form's date
+    await go(page, newHash('date=2026-11-18'));
+    await tid(page, 'event-overlay').waitFor({ state: 'visible', timeout: 20000 });
+    await page.reload();
+    await tid(page, 'event-overlay').waitFor({ state: 'visible', timeout: 30000 });
+    await page.getByTestId('event-form').waitFor({ timeout: 20000 });
+    await calReady(page);
+    check((await tid(page, 'week-grid').count()) === 1 && /Nov/.test(await tid(page, 'period-heading').textContent()), 'a deep link to the form starts the Agenda behind it (the week of the form\'s date)', await tid(page, 'period-heading').textContent());
+    check(/11\/18\/2026|2026-11-18/.test(await tid(page, 'field-start-date-input').inputValue()), 'the form is on the date of the link');
+    await pageChecks(page, watch, 'overlay open (new)', { skip: [] });
+    await shotViewport(page, 'event-overlay-desktop-light-en');
+    await tid(page, 'event-cancel').click();
+    await tid(page, 'event-overlay').waitFor({ state: 'detached', timeout: 10000 });
+    check(await page.evaluate(() => location.hash) === calHash('week', '2026-11-18'), 'cancelling a deep-linked form lands on the Agenda of that date', await page.evaluate(() => location.hash));
+
+    // ---- a phone keeps the full page
+    await go(page, newHash('date=2026-11-18'));
+    await tid(page, 'event-overlay').waitFor({ state: 'visible', timeout: 20000 });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await page.reload();
+    await page.getByTestId('event-form').waitFor({ timeout: 30000 });
+    check((await tid(page, 'event-overlay').count()) === 0 && (await tid(page, 'calendar-screen').count()) === 0 && (await tid(page, 'event-form-screen').count()) === 1, 'a phone gets the form as a page, with no Agenda behind it');
+    await assertClean(page, watch, 'overlay');
+  } finally {
+    await ctx.close();
+  }
+};

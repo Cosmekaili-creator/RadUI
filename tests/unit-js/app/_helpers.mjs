@@ -105,7 +105,11 @@ export class FakeElement extends EventTarget {
 export function fakeDocument() {
   return {
     createElement: (tag) => new FakeElement(tag),
+    createElementNS: (ns, tag) => new FakeElement(tag),
     createTextNode: (t) => new FakeText(t),
+    get activeElement() {
+      return FakeElement.focused || null;
+    },
   };
 }
 

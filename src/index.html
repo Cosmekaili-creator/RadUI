@@ -9,8 +9,8 @@
   <meta name="referrer" content="no-referrer">
   <title>RadUI</title>
   <meta name="description" content="Calendars, tasks and contacts on your own CalDAV/CardDAV server.">
-  <meta name="theme-color" content="#f2f2ee" media="(prefers-color-scheme: light)">
-  <meta name="theme-color" content="#161716" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#f1f3f0" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0f1514" media="(prefers-color-scheme: dark)">
   <meta name="color-scheme" content="light dark">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
@@ -24,6 +24,7 @@
   <link rel="stylesheet" href="css/app.css">
   <link rel="stylesheet" href="css/layout.css">
   <link rel="stylesheet" href="css/widgets.css">
+  <link rel="stylesheet" href="css/split.css">
   <link rel="stylesheet" href="css/contacts.css">
   <link rel="stylesheet" href="css/collections.css">
   <link rel="stylesheet" href="css/conflict.css">
@@ -35,94 +36,131 @@
   <script type="module" src="js/app.js"></script>
 </head>
 <body>
-  <!-- Static text below is the English default; js/app.js replaces every [data-i18n] / [data-i18n-label] from the dictionaries. -->
+  <!-- English defaults; js/app.js translates every [data-i18n*] from the dictionaries. -->
   <div id="app" data-state="loading" data-route="" aria-busy="true" data-testid="app-root">
     <button type="button" class="skip" id="skip-link" data-testid="skip-link" data-i18n="shell.skip">Skip to content</button>
 
-    <header class="topbar" data-testid="app-header">
-      <a class="brand" href="#/" data-testid="brand">
+    <!-- Rail from 900 px, tab bar + #nav-more-sheet under it: one DOM, see docs/app-shell.md and css/layout.css. -->
+    <nav class="nav" id="main-nav" aria-label="Main" data-i18n-label="shell.nav" data-testid="main-nav" hidden>
+      <a class="brand" id="brand" href="#/" data-testid="brand">
         <img class="brand__logo" src="icons/radui.svg" alt="" width="28" height="28">
         <span class="brand__title" id="app-title" data-testid="app-title">RadUI</span>
       </a>
-      <div class="topbar__tools">
-        <p class="topbar__user" id="header-user" data-testid="header-user" hidden></p>
-        <label class="tool">
-          <span class="visually-hidden" data-i18n="shell.language">Language</span>
-          <select class="input input--compact" id="lang-select" data-testid="lang-select">
-            <option value="en">English</option>
-            <option value="fr">Français</option>
-          </select>
-        </label>
-        <label class="tool">
-          <span class="visually-hidden" data-i18n="shell.theme">Theme</span>
-          <select class="input input--compact" id="theme-select" data-testid="theme-select">
-            <option value="auto" data-i18n="theme.auto">Automatic</option>
-            <option value="light" data-i18n="theme.light">Light</option>
-            <option value="dark" data-i18n="theme.dark">Dark</option>
-          </select>
-        </label>
-        <a class="btn btn--small topbar__icon" id="topbar-users" href="#/users" data-testid="topbar-users" data-i18n-label="nav.users" hidden>
-          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="9" cy="8" r="3"/><path d="M3 19c0-3 2.7-5 6-5s6 2 6 5"/><path d="M16 5.5a3 3 0 0 1 0 5.5M18 14.3c1.7.7 3 2.2 3 4.7"/></svg>
-        </a>
-        <a class="btn btn--small topbar__icon" id="topbar-settings" href="#/settings" data-testid="topbar-settings" data-i18n-label="nav.settings" hidden>
-          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/></svg>
-        </a>
-        <button type="button" class="btn btn--small" id="activity-toggle" aria-expanded="false" aria-controls="activity-panel" data-testid="activity-toggle" data-i18n="shell.activity">Activity</button>
-      </div>
-      <button type="button" class="btn btn--small topbar__signout" id="btn-sign-out" data-testid="btn-sign-out" data-i18n="nav.signOut" hidden>Sign out</button>
-    </header>
-
-    <!-- Bottom tab bar under 900 px (Calendar, Tasks, Contacts, Collections), side rail from 900 px (css/layout.css,
-         css/settings.css). js/app.js shows an entry only when its slice is enabled (ENABLED_SLICES) and, for Users, the
-         user is an administrator; the .nav__item--rail entries are not drawn on phones. -->
-    <nav class="nav" id="main-nav" aria-label="Main" data-i18n-label="shell.nav" data-testid="main-nav" hidden>
-      <ul class="nav__list">
+      <ul class="nav__list nav__list--main">
         <li class="nav__item">
-          <a class="nav__link" id="nav-calendar" href="#/calendar" data-testid="nav-calendar">
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg>
-            <span data-i18n="nav.calendar">Calendar</span>
+          <a class="nav__link" id="nav-calendar" href="#/calendar" data-testid="nav-calendar" data-i18n-title="nav.calendar" title="Calendar">
+            <svg class="icon" aria-hidden="true" focusable="false"><use href="icons/ui.svg#calendar"></use></svg>
+            <span class="nav__label" data-i18n="nav.calendar">Calendar</span>
           </a>
         </li>
         <li class="nav__item">
-          <a class="nav__link" id="nav-tasks" href="#/tasks" data-testid="nav-tasks">
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="m8.5 12 2.5 2.5 4.5-5"/></svg>
-            <span data-i18n="nav.tasks">Tasks</span>
+          <a class="nav__link" id="nav-tasks" href="#/tasks" data-testid="nav-tasks" data-i18n-title="nav.tasks" title="Tasks">
+            <svg class="icon" aria-hidden="true" focusable="false"><use href="icons/ui.svg#tasks"></use></svg>
+            <span class="nav__label" data-i18n="nav.tasks">Tasks</span>
           </a>
         </li>
         <li class="nav__item">
-          <a class="nav__link" id="nav-contacts" href="#/contacts" data-testid="nav-contacts">
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c0-3.6 3-6 7-6s7 2.4 7 6"/></svg>
-            <span data-i18n="nav.contacts">Contacts</span>
+          <a class="nav__link" id="nav-contacts" href="#/contacts" data-testid="nav-contacts" data-i18n-title="nav.contacts" title="Contacts">
+            <svg class="icon" aria-hidden="true" focusable="false"><use href="icons/ui.svg#contacts"></use></svg>
+            <span class="nav__label" data-i18n="nav.contacts">Contacts</span>
           </a>
         </li>
         <li class="nav__item">
-          <a class="nav__link" id="nav-collections" href="#/collections" data-testid="nav-collections">
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 4 3 8.5l9 4.5 9-4.5z"/><path d="m3 12.5 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/></svg>
-            <span data-i18n="nav.collections">Collections</span>
+          <a class="nav__link" id="nav-collections" href="#/collections" data-testid="nav-collections" data-i18n-title="nav.collections" title="Collections">
+            <svg class="icon" aria-hidden="true" focusable="false"><use href="icons/ui.svg#layers"></use></svg>
+            <span class="nav__label" data-i18n="nav.collections">Collections</span>
           </a>
         </li>
-        <li class="nav__item nav__item--rail">
-          <a class="nav__link" id="nav-users" href="#/users" data-testid="nav-users">
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="9" cy="8" r="3"/><path d="M3 19c0-3 2.7-5 6-5s6 2 6 5"/><path d="M16 5.5a3 3 0 0 1 0 5.5M18 14.3c1.7.7 3 2.2 3 4.7"/></svg>
-            <span data-i18n="nav.users">Users</span>
-          </a>
-        </li>
-        <li class="nav__item nav__item--rail">
-          <a class="nav__link" id="nav-settings" href="#/settings" data-testid="nav-settings">
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/></svg>
-            <span data-i18n="nav.settings">Settings</span>
-          </a>
-        </li>
-        <li class="nav__item nav__item--rail">
-          <a class="nav__link" id="nav-debug" href="#/debug" data-testid="nav-debug">
-            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 12h4l2.5-6 5 12 2.5-6H21"/></svg>
-            <span data-i18n="nav.debug">Diagnostics</span>
-          </a>
+        <li class="nav__item nav__item--more">
+          <button type="button" class="nav__link" id="nav-more" aria-expanded="false" aria-controls="nav-more-sheet" data-testid="nav-more">
+            <svg class="icon" aria-hidden="true" focusable="false"><use href="icons/ui.svg#menu"></use></svg>
+            <span class="nav__label" data-i18n="nav.more">More</span>
+          </button>
         </li>
       </ul>
+      <button type="button" class="scrim nav__scrim" id="nav-scrim" tabindex="-1" data-testid="nav-scrim" data-i18n-label="nav.moreClose" aria-label="Close the menu" hidden></button>
+      <div class="nav__more" id="nav-more-sheet" data-testid="nav-more-sheet" data-open="false">
+        <button type="button" class="sheet__grab" id="nav-more-close" data-testid="nav-more-close" data-i18n-label="nav.moreClose" aria-label="Close the menu"></button>
+        <p class="nav__group" id="nav-admin-label" data-testid="nav-admin-label" data-i18n="nav.admin" hidden>Administration</p>
+        <ul class="nav__list nav__list--admin">
+        <li class="nav__item">
+          <a class="nav__link" id="nav-users" href="#/users" data-testid="nav-users" data-i18n-title="nav.users" title="Users">
+            <svg class="icon" aria-hidden="true" focusable="false"><use href="icons/ui.svg#users"></use></svg>
+            <span class="nav__label" data-i18n="nav.users">Users</span>
+            <svg class="icon icon--sm nav__chev" aria-hidden="true" focusable="false"><use href="icons/ui.svg#right"></use></svg>
+          </a>
+        </li>
+        <li class="nav__item">
+          <a class="nav__link" id="nav-debug" href="#/debug" data-testid="nav-debug" data-i18n-title="nav.debug" title="Diagnostics">
+            <svg class="icon" aria-hidden="true" focusable="false"><use href="icons/ui.svg#pulse"></use></svg>
+            <span class="nav__label" data-i18n="nav.debug">Diagnostics</span>
+            <svg class="icon icon--sm nav__chev" aria-hidden="true" focusable="false"><use href="icons/ui.svg#right"></use></svg>
+          </a>
+        </li>
+        </ul>
+        <div class="rail__spacer"></div>
+        <ul class="nav__list nav__list--foot">
+        <li class="nav__item">
+          <button type="button" class="nav__link" id="activity-toggle" aria-expanded="false" aria-controls="activity-panel" data-testid="activity-toggle" data-i18n-title="shell.activity" title="Activity">
+            <svg class="icon" aria-hidden="true" focusable="false"><use href="icons/ui.svg#activity"></use></svg>
+            <span class="nav__label" data-i18n="shell.activity">Activity</span>
+            <span class="badge nav__badge" id="activity-badge" data-testid="activity-badge" aria-hidden="true" hidden></span>
+            <svg class="icon icon--sm nav__chev" aria-hidden="true" focusable="false"><use href="icons/ui.svg#right"></use></svg>
+          </button>
+        </li>
+        <li class="nav__item">
+          <a class="nav__link" id="nav-settings" href="#/settings" data-testid="nav-settings" data-i18n-title="nav.settings" title="Settings">
+            <svg class="icon" aria-hidden="true" focusable="false"><use href="icons/ui.svg#settings"></use></svg>
+            <span class="nav__label" data-i18n="nav.settings">Settings</span>
+            <svg class="icon icon--sm nav__chev" aria-hidden="true" focusable="false"><use href="icons/ui.svg#right"></use></svg>
+          </a>
+        </li>
+        </ul>
+        <div class="account">
+          <button type="button" class="account__btn" id="account-button" aria-haspopup="dialog" aria-expanded="false" aria-controls="account-menu" data-testid="account-button">
+            <span class="avatar-dot account__avatar" id="account-avatar" aria-hidden="true"></span>
+            <span class="account__text"><span class="account__name" id="account-name"></span><span class="account__role" id="account-role"></span></span>
+            <svg class="icon icon--sm account__chev" aria-hidden="true" focusable="false"><use href="icons/ui.svg#updown"></use></svg>
+          </button>
+          <div class="menu account-menu" id="account-menu" role="group" data-i18n-label="account.menu" aria-label="Account" data-testid="account-menu" hidden>
+            <div class="account-menu__me">
+              <span class="avatar-dot account__avatar account__avatar--lg" id="account-avatar-sheet" aria-hidden="true"></span>
+              <span class="account__text"><span class="account__name" id="account-name-sheet"></span><span class="account__role" id="account-role-sheet"></span></span>
+            </div>
+            <div class="account-menu__prefs">
+              <p class="menu__label" data-i18n="shell.theme">Theme</p>
+            <fieldset class="seg seg--choice seg--sm" id="theme-select" data-testid="theme-select" data-value="">
+              <legend class="visually-hidden" data-i18n="shell.theme">Theme</legend>
+              <label class="seg__item seg__opt"><input type="radio" class="seg__input" name="theme-pref" value="auto" data-testid="theme-option-auto"><span class="seg__text" data-i18n="theme.autoShort">Auto</span></label>
+              <label class="seg__item seg__opt"><input type="radio" class="seg__input" name="theme-pref" value="light" data-testid="theme-option-light"><span class="seg__text" data-i18n="theme.light">Light</span></label>
+              <label class="seg__item seg__opt"><input type="radio" class="seg__input" name="theme-pref" value="dark" data-testid="theme-option-dark"><span class="seg__text" data-i18n="theme.dark">Dark</span></label>
+            </fieldset>
+              <p class="menu__label" data-i18n="shell.language">Language</p>
+            <fieldset class="seg seg--choice seg--sm" id="lang-select" data-testid="lang-select" data-value="">
+              <legend class="visually-hidden" data-i18n="shell.language">Language</legend>
+              <label class="seg__item seg__opt"><input type="radio" class="seg__input" name="lang-pref" value="en" data-testid="lang-option-en"><span class="seg__text">English</span></label>
+              <label class="seg__item seg__opt"><input type="radio" class="seg__input" name="lang-pref" value="fr" data-testid="lang-option-fr"><span class="seg__text">Français</span></label>
+            </fieldset>
+            </div>
+            <div class="menu__sep account-menu__sep" role="separator"></div>
+            <a class="menu__item account-menu__settings" id="account-settings" href="#/settings" data-testid="account-settings">
+              <svg class="icon" aria-hidden="true" focusable="false"><use href="icons/ui.svg#settings"></use></svg>
+              <span class="menu__label" data-i18n="nav.settings">Settings</span>
+            </a>
+            <button type="button" class="menu__item menu__item--danger account-menu__signout" id="btn-sign-out" data-testid="btn-sign-out" hidden>
+              <svg class="icon" aria-hidden="true" focusable="false"><use href="icons/ui.svg#logout"></use></svg>
+              <span class="menu__label" data-i18n="nav.signOut">Sign out</span>
+            </button>
+          </div>
+        </div>
+      </div>
     </nav>
 
     <div class="frame">
+      <div class="backbar" id="nav-back-bar" hidden>
+        <button type="button" class="btn btn--quiet btn--icon" id="nav-back" data-testid="nav-back" data-i18n-label="nav.back" data-i18n-title="nav.back" aria-label="Back to the menu" title="Back to the menu"><svg class="icon" aria-hidden="true" focusable="false"><use href="icons/ui.svg#arrowleft"></use></svg></button>
+      </div>
+
       <!-- PWA states: persistent status regions, shown by js/app.js (offline) and the PWA module (update). -->
       <div class="banners" data-testid="banners">
         <div class="banner banner--offline" id="banner-offline" role="status" data-testid="banner-offline" data-i18n="shell.offline" hidden>Offline: read-only. Changes are disabled until the connection returns.</div>
@@ -143,10 +181,11 @@
       </main>
     </div>
 
+    <button type="button" class="scrim activity__scrim" id="activity-scrim" tabindex="-1" data-testid="activity-scrim" data-i18n-label="activity.close" aria-label="Close activity panel" hidden></button>
     <aside class="activity" id="activity-panel" aria-labelledby="activity-title" data-testid="activity-panel" hidden>
       <div class="activity__head">
         <h2 class="activity__title" id="activity-title" tabindex="-1" data-i18n="activity.title">Activity</h2>
-        <button type="button" class="btn btn--small" id="activity-close" data-testid="activity-close" data-i18n-label="activity.close" aria-label="Close activity panel">&times;</button>
+        <button type="button" class="btn btn--quiet btn--icon btn--sm" id="activity-close" data-testid="activity-close" data-i18n-label="activity.close" aria-label="Close activity panel"><svg class="icon" aria-hidden="true" focusable="false"><use href="icons/ui.svg#x"></use></svg></button>
       </div>
       <p class="muted" id="activity-empty" data-testid="activity-empty" data-i18n="activity.empty">Nothing has happened yet.</p>
       <ol class="activity__list" id="activity-list" data-testid="activity-list"></ol>

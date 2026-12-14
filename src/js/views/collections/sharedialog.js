@@ -223,6 +223,7 @@ export function openShareDialog({ t, tp, app, admin, isAdmin, collection, win })
   const promise = new Promise((resolve) => {
     ctrl = openDialog({
       testid: 'dialog-share',
+      noX: true, // the footer's Cancel/Close button has the same name
       title: t('share.title', { name: isolate(label) }),
       description: t(owner === (app.session && app.session.login) ? 'share.descOwn' : 'share.desc', { owner: isolate(owner), path: isolate(path) }),
       body: [currentLine, status, nobody, tableWrap, addControl, h('p', { class: 'muted small' }, t('share.adminsAlways')), h('div', { class: 'share__previewbox' }, h('h3', { class: 'section-title' }, t('share.preview')), preview), limitsNote(t)],
@@ -244,7 +245,8 @@ export function openShareDialog({ t, tp, app, admin, isAdmin, collection, win })
   (async () => {
     let grants;
     try {
-      grants = await app.api.grants({ owner });
+      const read = () => app.api.grants({ owner });
+      grants = await (admin && typeof admin.retry === 'function' ? admin.retry(read) : read()); // a 429 is waited out, like the store's calls
     } catch {
       grants = null;
     }
@@ -260,7 +262,13 @@ export function openShareDialog({ t, tp, app, admin, isAdmin, collection, win })
     if (isAdmin) {
       const dir = await admin.directory();
       if (closed) return;
-      directory = dir.ok ? dir.directory.slice().sort((a, b) => byLogin(a.login, b.login)) : [];
+      if (!dir.ok) {
+        // an empty picker would look like "nobody to add": say that the list could not be read
+        status.textContent = t('share.loadFailed');
+        status.setAttribute('role', 'alert');
+        return;
+      }
+      directory = dir.directory.slice().sort((a, b) => byLogin(a.login, b.login));
       const full = await admin.load();
       if (closed) return;
       if (full.ok) {

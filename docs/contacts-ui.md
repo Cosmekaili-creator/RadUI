@@ -3,7 +3,7 @@
 
 The contacts list and detail, the contact form and the groups screens. They draw what `contacts/` (the DOM-free
 logic) and `store/` (the write path) provide; nothing here parses a card by hand or calls a DAV write method.
-Styles: `css/contacts.css`. Strings: `i18n/{en,fr}.contacts.js` and `i18n/{en,fr}.groups.js`.
+Styles: `css/contacts.css` (the split surface shared with tasks is `css/split.css`). Strings: `i18n/{en,fr}.contacts.js` and `i18n/{en,fr}.groups.js`.
 Tests: `node --test tests/unit-js/views` (`contacts-*.test.mjs`; a real write path over an in-memory DAV server and the
 fake DOM of `tests/unit-js/widgets/_dom.mjs`).
 

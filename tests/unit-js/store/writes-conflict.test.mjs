@@ -3,7 +3,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ConflictError } from '../../../src/js/dav/http.js';
-import { COLL, card, groupCard, makeEnv, model, ops, vcf } from './_helpers.mjs';
+import { createPersist } from '../../../src/js/store/persist.js';
+import { createIdbBackend } from '../../../src/js/store/persist-idb.js';
+import { createFakeIdb } from './_fakeidb.mjs';
+import { COLL, card, createClock, groupCard, makeEnv, model, ops, tick, vcf } from './_helpers.mjs';
 
 const UID_A = 'urn:uuid:11111111-2222-3333-4444-555555555501';
 const base = () => card(UID_A, 'Alice Example', 'TEL;TYPE=CELL:+1 555 0100\nEMAIL:alice@example.org\nTITLE:Engineer\n');
@@ -288,4 +291,57 @@ test('resolveOverwrite: nothing dropped and their row already equals mine keeps 
   const res = await env.writes.resolveOverwrite(r);
   assert.equal(res.status, 'unchanged');
   assert.equal(env.feedback.status.text, 'conflict.status.identical');
+});
+
+// ------------------------------------------------------------------ a hydrated store holds an OUTDATED ETag (M2)
+
+const CACHE_DB = 'radui-cache-0123456789abcdef0123456789abcdef';
+async function persistLayer(idb) {
+  const clock = createClock();
+  const timers = { setTimeout: (fn, ms) => { const id = clock.setTimeout(fn, ms); return () => clock.clearTimeout(id); } };
+  const persist = createPersist({ backend: createIdbBackend({ name: CACHE_DB, factory: idb }), owner: CACHE_DB, timers, now: clock.now });
+  assert.equal(await persist.open(), true);
+  return { persist, clock };
+}
+/** A store hydrated from a copy of the book, while the server has moved on (another client edited a.vcf afterwards). */
+async function staleHydrated() {
+  const idb = createFakeIdb();
+  const l1 = await persistLayer(idb);
+  const first = await makeEnv({ items: { 'a.vcf': base() }, persist: l1.persist });
+  await l1.persist.flush();
+  await tick();
+  await l1.clock.advance(80);
+  await tick();
+  const l2 = await persistLayer(idb);
+  const env = await makeEnv({ items: { 'a.vcf': base() }, persist: l2.persist, load: false });
+  await env.store.ready;
+  assert.equal(env.store.fromCache, true);
+  const started = env.store.get(href());
+  env.server.external('a.vcf', base().replace('Engineer', 'Edited elsewhere')); // the server's ETag changed; no sync has run
+  const puts = [];
+  const orig = env.server.client.putItem;
+  env.server.client.putItem = async (h, text, opts) => (puts.push(opts), orig(h, text, opts));
+  return { env, started, puts, first };
+}
+
+test('a hydrated store with an outdated ETag: the PUT carries that ETag, the 412 gives the existing conflict result', async () => {
+  const { env, started, puts } = await staleHydrated();
+  const view = model.openItem(started.text, 'contact').fields();
+  const r = await env.writes.saveItem({ collection: COLL, href: href(), patch: { title: 'Mine' }, baseFields: view, base: { text: started.text, etag: started.etag } });
+  assert.deepEqual(puts.map((p) => p.etag), [started.etag], 'If-Match is the cached (outdated) ETag');
+  assert.equal(r.status, 'conflict');
+  assert.match(r.theirs.text, /Edited elsewhere/);
+  assert.equal(r.canOverwrite, true);
+  assert.equal(env.server.callsOf('PUT').length, 1, 'nothing was merged silently');
+  const res = await env.writes.resolveOverwrite(r); // the flow after the dialog is unchanged
+  assert.equal(res.ok, true);
+  assert.match(env.server.get('a.vcf').text, /TITLE:Mine/);
+});
+
+test('a hydrated store with an outdated ETag: a DELETE with it gets a 412, nothing is deleted', async () => {
+  const { env, started } = await staleHydrated();
+  const r = await env.writes.deleteItem({ collection: COLL, href: href(), etag: started.etag });
+  assert.equal(r.ok, false);
+  assert.notEqual(r.status, 'deleted');
+  assert.ok(env.server.get('a.vcf'), 'the item is still on the server');
 });

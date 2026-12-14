@@ -489,3 +489,81 @@ test('the first occurrence has no "following" scope: a scope=following link fall
   assert.equal(ctl.form.state.scope, 'all');
   assert.match(q(s.main, 'scope-notice').textContent, /every occurrence of the series/);
 });
+
+// ------------------------------------------------------------------ the folded parts of the form (R5 m2, m3, m5)
+
+test('R5 m2/m3: a time zone error unfolds the zone pickers; the zone toggle names what it controls; the folded state survives a snapshot', async () => {
+  const s = await setup({ prefs: H24, items: { [SINGLE]: single('one@example.org') } });
+  const ctl = await open(s, { key: 'one@example.org', cal: CAL_A }, EDIT, { zonePick: async () => 'Mars/Olympus' });
+  const toggle = q(s.main, 'event-zone-change');
+  const zones = q(s.main, 'field-tz-start').parentNode.parentNode;
+  assert.ok(zones.id, 'the folded block has an id');
+  assert.equal(toggle.getAttribute('aria-controls'), zones.id);
+  assert.equal(toggle.getAttribute('aria-expanded'), 'false');
+  assert.equal(zones.hidden, true);
+  assert.equal(ctl.snapshot().zones, false);
+  fire(toggle, 'click');
+  assert.equal(zones.hidden, false);
+  assert.equal(toggle.getAttribute('aria-expanded'), 'true');
+  fire(q(s.main, 'field-tz-start'), 'click');
+  await flush(10);
+  fire(toggle, 'click');
+  assert.equal(zones.hidden, true);
+  assert.equal(toggle.getAttribute('aria-expanded'), 'false');
+  await submit(s);
+  assert.equal(puts(s).length, 0);
+  assert.match(q(s.main, 'form-errors').textContent, /Start time zone|time zone/i);
+  assert.equal(zones.hidden, false, 'the error is not hidden inside the folded block');
+  assert.equal(toggle.getAttribute('aria-expanded'), 'true');
+  const snap = ctl.snapshot();
+  assert.equal(snap.zones, true);
+  ctl.dispose();
+  // restored folded and unfolded, whatever the zones of the event are
+  const ctl2 = await open(s, { key: 'one@example.org', cal: CAL_A }, EDIT, {}, { restore: snap });
+  assert.equal(q(s.main, 'event-zone-change').getAttribute('aria-expanded'), 'true');
+  assert.equal(ctl2.snapshot().zones, true);
+  ctl2.dispose();
+});
+
+test('R5 m5: "More options" names what it controls, opens itself for a value or an error, and its state is restored', async () => {
+  const s = await setup({ prefs: H24, items: { [SINGLE]: single('one@example.org'), [CAL_A + 'url.ics']: single('url@example.org', 'With link', { extra: 'URL:https://example.org/x\n' }) } });
+  const ctl = await open(s, { key: 'one@example.org', cal: CAL_A });
+  const more = q(s.main, 'event-more');
+  const btn = q(s.main, 'event-more-options');
+  assert.equal(btn.getAttribute('aria-controls'), more.id);
+  assert.ok(more.id);
+  assert.equal(btn.getAttribute('aria-expanded'), 'false');
+  assert.equal(more.hidden, true, 'nothing inside: folded');
+  assert.equal(ctl.snapshot().more, false);
+  fire(btn, 'click');
+  assert.equal(more.hidden, false);
+  assert.equal(btn.getAttribute('aria-expanded'), 'true');
+  const snap = ctl.snapshot();
+  assert.equal(snap.more, true);
+  ctl.dispose();
+  const ctl2 = await open(s, { key: 'one@example.org', cal: CAL_A }, EDIT, {}, { restore: snap });
+  assert.equal(q(s.main, 'event-more').hidden, false, 'restored open');
+  assert.equal(q(s.main, 'event-more-options').getAttribute('aria-expanded'), 'true');
+  ctl2.dispose();
+  // a value inside opens it by itself
+  const ctl3 = await open(s, { key: 'url@example.org', cal: CAL_A });
+  assert.equal(q(s.main, 'event-more').hidden, false, 'a link is set: open');
+  assert.equal(q(s.main, 'event-more-options').getAttribute('aria-expanded'), 'true');
+  ctl3.dispose();
+  // an error inside opens it by itself
+  const ctl4 = await open(s, { key: 'one@example.org', cal: CAL_A });
+  assert.equal(q(s.main, 'event-more').hidden, true);
+  typeInto(s, 'field-url', 'javascript:alert(1)');
+  assert.equal(q(s.main, 'event-more').hidden, true, 'typing does not open it');
+  await submit(s);
+  assert.equal(q(s.main, 'event-more').hidden, false, 'the error is inside: opened');
+  assert.equal(q(s.main, 'event-more-options').getAttribute('aria-expanded'), 'true');
+  ctl4.dispose();
+});
+
+test('R5 m7: the all-day box is a switch', async () => {
+  const s = await setup({ prefs: H24, items: { [SINGLE]: single('one@example.org') } });
+  const ctl = await open(s, { key: 'one@example.org', cal: CAL_A });
+  assert.equal(q(s.main, 'field-allday').getAttribute('role'), 'switch');
+  ctl.dispose();
+});

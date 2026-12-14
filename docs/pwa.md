@@ -50,7 +50,9 @@ bigger; it is fetched after the first paint. Browser suites can serve the built 
   failure or hash mismatch FAILS the install and the half-filled cache is deleted: a version is cached completely
   and verified, or not at all (no mixed trees, even if the deploy copy is still running).
 - **Activate.** Older `radui-shell-*` caches are deleted, then `clients.claim()`.
-- **No runtime caching.** The worker never writes to a cache outside the install step.
+- **No runtime caching.** The worker never writes to a cache outside the install step. It never touches IndexedDB: the
+  local data copy of "Stay signed in" (`radui-cache-*`, see [store.md](store.md)) is written by the page only, and a
+  test checks that `sw.js` does not mention it.
 - **Fetch is an allowlist** (GET, same origin, inside the scope):
   - listed files: cache-first (a miss goes to the network and is not stored);
   - `config.json`: network-first; the precached copy answers when the network fails or the server answers 5xx;
@@ -113,7 +115,9 @@ self.addEventListener('activate', (event) => {
 });
 ```
 
-Users can also clear the site data in the browser settings.
+The recovery worker also deletes the `radui-cache-*` databases of the origin before it unregisters, as far as the
+browser lists them (`indexedDB.databases()`); this is best effort and never blocks the recovery. Users can also clear the
+site data in the browser settings, or use "Clear data stored on this device" in Settings.
 
 ## Web server
 

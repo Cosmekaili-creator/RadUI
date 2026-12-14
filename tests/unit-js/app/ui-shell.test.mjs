@@ -87,6 +87,7 @@ function makeDoc() {
     body,
     activeElement: null,
     createElement: (tag) => new El(tag),
+    createElementNS: (ns, tag) => new El(tag), // the icon helper (the danger disc of a confirmation)
     createTextNode: (t) => ({ nodeType: 3, data: String(t), textContent: String(t) }),
   };
   El.prototype.focus = function () {

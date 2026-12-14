@@ -330,6 +330,221 @@ def scenario_stat_error(work):
     return out
 
 
+def scenario_guards(work):
+    """Collection-move guard and orphan-grant guard: stubs for the fail-closed
+    logic, the real classes for the loader path and the grant matcher."""
+    cap = setup_logging()
+    import radui_rights as R
+    from radicale import httputils
+    out = {}
+
+    class Tagged:
+        tag = "VCALENDAR"
+
+    class Plain:
+        tag = ""
+
+    class Acc:
+        def __init__(self, ok):
+            self.ok, self.asked = ok, []
+
+        def check(self, letter, item=None):
+            self.asked.append(letter)
+            if self.ok == "raise":
+                raise RuntimeError("boom")
+            return self.ok
+
+    class Storage:
+        def move_collection(self):
+            pass
+
+    class NoStorage:
+        pass
+
+    class App:
+        def _move_collection(self, collection, path, to_path, access, shared):
+            return "original"
+
+    # (1) move guard on stubs
+    out["move_first"] = R.install_collection_move_guard(App, Storage)
+    out["move_again"] = R.install_collection_move_guard(App, Storage)
+    a = App()
+    out["move_plain"] = a._move_collection(Plain(), "p", "q", Acc(True), False)[0]
+    out["move_shared"] = a._move_collection(Tagged(), "p", "q", Acc(True), True)[0]
+    out["move_no_D"] = a._move_collection(Tagged(), "p", "q", Acc(False), False)[0]
+    acc = Acc(True)
+    out["move_ok"] = a._move_collection(Tagged(), "p", "q", acc, False)[0]
+    out["move_asked"] = acc.asked
+    out["move_exception"] = a._move_collection(Tagged(), "p", "q", Acc("raise"), False)[0]
+    out["move_no_access"] = a._move_collection(Tagged(), "p", "q")[0]
+
+    class Missing:
+        pass
+
+    try:
+        R.install_collection_move_guard(Missing, Storage)
+        out["move_missing_raises"] = None
+    except RuntimeError as exc:
+        out["move_missing_raises"] = str(exc)
+    out["move_not_needed"] = R.install_collection_move_guard(Missing, NoStorage)
+    out["move_no_module"] = R.install_collection_move_guard(None, NoStorage)
+
+    # (2) create guard on stubs
+    class Rt:
+        """Rights stub: ``perms`` answers ``authorization``; ``covered`` is
+        what ``path_has_grant_rule`` says; every grant lookup is counted."""
+
+        def __init__(self, covered, perms="rwDO"):
+            self.covered, self.perms, self.lookups = covered, perms, 0
+
+        def authorization(self, user, user_groups, path):
+            if self.perms == "raise":
+                raise RuntimeError("boom")
+            return self.perms
+
+        def path_has_grant_rule(self, path):
+            self.lookups += 1
+            if self.covered == "raise":
+                raise RuntimeError("boom")
+            return self.covered
+
+    class Mk:
+        def do_MKCALENDAR(self, environ, base_prefix, path, user, user_groups, request_info):
+            return ("original", path, user, sorted(user_groups))
+
+        def do_MKCOL(self, environ, base_prefix, path, user, user_groups, request_info):
+            return ("original", path, user, sorted(user_groups))
+
+        def do_PUT(self, environ, base_prefix, path, user, user_groups, request_info):
+            return ("original", path, user, sorted(user_groups))
+
+    targets = [(Mk, "do_MKCALENDAR"), (Mk, "do_MKCOL"), (Mk, "do_PUT")]
+    out["create_first"] = R.install_create_guard(targets)
+    out["create_again"] = R.install_create_guard(targets)
+    m = Mk()
+    m._rights = Rt(False)
+    out["create_free"] = m.do_MKCALENDAR({}, "", "/a/b", "bob", {"g"}, {})
+    m._rights = Rt(True)
+    out["create_covered"] = [m.do_MKCALENDAR({}, "", "/a/b", "bob", set(), {})[0],
+                             m.do_MKCOL({}, "", "/a/b", "bob", set(), {})[0],
+                             m.do_PUT({}, "", "/a/b", "bob", set(), {})[0]]
+    m._rights = Rt("raise")
+    out["create_error"] = m.do_MKCOL({}, "", "/a/b", "bob", set(), {})[0]
+    m._rights = Rt(False, "raise")
+    out["create_auth_error"] = m.do_PUT({}, "", "/a/b", "bob", set(), {})[0]
+    del m._rights
+    out["create_no_rights"] = m.do_MKCOL({}, "", "/a/b", "bob", set(), {})[0]
+    # a caller without w/W on the path is handed to the original handler
+    # (its standard answer), with no grant lookup and no log line
+    cap.records.clear()
+    probes = {}
+    for perms in ("", "r", "rl", "RD", "R"):
+        m._rights = Rt(True, perms)
+        probes[perms] = [m.do_MKCALENDAR({}, "", "/a/b", "bob", set(), {})[0],
+                         m.do_PUT({}, "", "/a/b", "bob", set(), {})[0],
+                         m._rights.lookups]
+    out["create_unprivileged"] = probes
+    out["create_unprivileged_logs"] = [
+        msg for _, msg in cap.records if "refused" in msg or "grant" in msg]
+    # w or W alone is enough to be checked
+    out["create_w_or_W"] = []
+    for perms in ("w", "W", "rwDO", "RW"):
+        m._rights = Rt(True, perms)
+        out["create_w_or_W"].append(m.do_MKCOL({}, "", "/a/b", "bob", set(), {})[0])
+
+    class BadSig:
+        def do_MKCOL(self, environ, path, user):
+            return None
+
+    class OldSig:  # without user_groups: Radicale before 3.9
+        def do_MKCOL(self, environ, base_prefix, path, user, request_info):
+            return None
+
+    for label, tg in (("bad_signature", [(BadSig, "do_MKCOL")]),
+                      ("no_user_groups", [(OldSig, "do_MKCOL")]),
+                      ("missing", [(Missing, "do_MKCOL")])):
+        try:
+            R.install_create_guard(tg)
+            out["create_" + label] = None
+        except RuntimeError as exc:
+            out["create_" + label] = str(exc)
+
+    # (3) real classes through Radicale's loader; real grant matcher
+    from radicale.app.mkcalendar import ApplicationPartMkcalendar
+    from radicale.app.mkcol import ApplicationPartMkcol
+    from radicale.app.move import ApplicationPartMove
+    from radicale.app.put import ApplicationPartPut
+    path = os.path.join(work, "rights")
+    data, _ = support.good_rights(10, [("bob", "alice", "cal-aa", "rwl")])
+    write_atomic(path, data)
+    cap.records.clear()
+    rt = load_rights(make_config(path))
+    load_rights(make_config(path))
+    out["real_move_patched"] = bool(getattr(
+        ApplicationPartMove._move_collection, R._GUARD_MARK, False))
+    out["real_create_patched"] = [
+        bool(getattr(ApplicationPartMkcalendar.do_MKCALENDAR, R._CREATE_MARK, False)),
+        bool(getattr(ApplicationPartMkcol.do_MKCOL, R._CREATE_MARK, False)),
+        bool(getattr(ApplicationPartPut.do_PUT, R._CREATE_MARK, False))]
+    out["startup_warnings"] = [cap.count("WARNING", "collection-move guard active"),
+                               cap.count("WARNING", "orphan-grant guard active")]
+    out["covered"] = {p: rt.path_has_grant_rule(p) for p in (
+        "/alice/cal-aa", "alice/cal-aa/", "/alice/cal-aa/x.ics",
+        "/alice/cal-bb", "/bob/cal-aa", "/alice", "")}
+    write_atomic(path, support.good_rights(11, [])[0])
+    out["covered_after_revoke"] = rt.path_has_grant_rule("/alice/cal-aa")
+    return out
+
+
+def scenario_callers(work):
+    """Who calls ``create_collection`` / ``move_collection`` inside
+    ``radicale/app``: the request guards must cover every one of them. A new
+    caller in a Radicale upgrade shows up here as a failing test."""
+    import re
+    app_dir = os.path.join(os.path.dirname(radicale.__file__), "app")
+    call = {"create_collection": re.compile(r"\bcreate_collection\("),
+            "move_collection": re.compile(r"\bmove_collection\(")}
+    out = {k: [] for k in call}
+    for name in sorted(os.listdir(app_dir)):
+        if not name.endswith(".py"):
+            continue
+        with open(os.path.join(app_dir, name), encoding="utf-8") as fh:
+            for line in fh:
+                code = line.split("#", 1)[0]
+                if code.lstrip().startswith("def "):
+                    continue
+                for key, rx in call.items():
+                    if rx.search(code) and name[:-3] not in out[key]:
+                        out[key].append(name[:-3])
+    return out
+
+
+def scenario_sharing(work):
+    """``[sharing] type`` other than none: one WARNING per process."""
+    cap = setup_logging()
+    import radui_rights as R
+    path = os.path.join(work, "rights")
+    write_atomic(path, support.good_rights(10, [])[0])
+    out = {}
+    cfg = make_config(path)
+    load_rights(cfg)
+    out["none_warnings"] = cap.count("WARNING", "sharing")
+    cfg.update({"sharing": {"type": "csv"}}, "test")
+    cap.records.clear()
+    load_rights(cfg)
+    load_rights(cfg)                       # Radicale builds it twice
+    out["csv_warnings"] = cap.count("WARNING", "NOT supported")
+    out["csv_returns"] = R._check_sharing(cfg)
+    out["none_returns"] = R._check_sharing(make_config(path))
+
+    class NoSharing:                       # option absent on this Radicale
+        def get(self, section, key):
+            raise KeyError(key)
+
+    out["absent_returns"] = R._check_sharing(NoSharing())
+    return out
+
+
 SCENARIOS = {k[len("scenario_"):].replace("_", "-"): v
              for k, v in dict(globals()).items() if k.startswith("scenario_")}
 

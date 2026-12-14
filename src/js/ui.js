@@ -49,10 +49,24 @@ export function readTheme(storage) {
   return THEMES.includes(v) ? v : 'auto';
 }
 
-/** Apply a theme preference to the root element: data-theme is only set for light/dark. */
+// The browser bar colours, the same as --bg of tokens.css (light, dark); index.html carries one <meta name="theme-color">
+// per scheme, answered by the browser from the OS scheme. A forced theme overrides both so the bar follows the page.
+export const THEME_COLORS = Object.freeze({ light: '#f1f3f0', dark: '#0f1514' });
+
+/**
+ * Apply a theme preference to the root element: data-theme is only set for light/dark. The theme-color metas follow:
+ * forced light or dark sets both to that colour, "auto" gives each its own scheme's colour back.
+ */
 export function applyTheme(rootEl, theme) {
   if (theme === 'light' || theme === 'dark') rootEl.setAttribute('data-theme', theme);
   else rootEl.removeAttribute('data-theme');
+  const doc = rootEl.ownerDocument;
+  if (!doc || typeof doc.querySelectorAll !== 'function') return;
+  for (const meta of doc.querySelectorAll('meta[name="theme-color"]')) {
+    const media = meta.getAttribute('media') || '';
+    const own = /dark/.test(media) ? 'dark' : 'light';
+    meta.setAttribute('content', THEME_COLORS[theme === 'light' || theme === 'dark' ? theme : own]);
+  }
 }
 
 // --------------------------------------------------------------- DOM builder
@@ -63,6 +77,8 @@ export function setDocument(doc) {
   injectedDoc = doc;
 }
 const getDoc = () => injectedDoc || globalThis.document;
+/** The document the builders use (the injected one in tests). For modules that build nodes the builder cannot (SVG). */
+export const getDocument = () => getDoc();
 
 const FORBIDDEN_PROPS = new Set(['style', 'innerhtml', 'outerhtml', 'srcdoc', 'insertadjacenthtml']);
 const PROPERTY_PROPS = new Set(['value', 'checked', 'disabled', 'selected', 'hidden', 'open', 'required', 'multiple', 'readOnly']);
@@ -247,8 +263,8 @@ export function createActivityLog({ max = 50, now = () => new Date() } = {}) {
     for (const fn of [...listeners]) fn();
   };
   return {
-    /** @returns the stored entry {id, time (ISO), op, target, result, detail} */
-    add({ op, target = '', result = 'ok', detail = '' }) {
+    /** @returns the stored entry {id, time (ISO), op, target, result, detail, params}; `detail` is a code the drawer translates (activity.detail.<code>, with `params`), any other text is shown as it is */
+    add({ op, target = '', result = 'ok', detail = '', params = null }) {
       const entry = {
         id: ++seq,
         time: now().toISOString(),
@@ -256,6 +272,7 @@ export function createActivityLog({ max = 50, now = () => new Date() } = {}) {
         target: redact(target),
         result: ACTIVITY_RESULTS.includes(result) ? result : 'info',
         detail: redact(detail),
+        params: params ? Object.fromEntries(Object.entries(params).map(([k, v]) => [k, typeof v === 'number' ? v : redact(String(v))])) : null,
       };
       entries.unshift(entry);
       if (entries.length > max) entries = entries.slice(0, max);
@@ -549,6 +566,16 @@ export function disableWhileBusy(root, control, { Observer = globalThis.Mutation
 /** How many dialogs are open (tests, diagnostics). */
 export const openDialogCount = () => openDialogs.size;
 
+// The close button of a dismissible dialog needs a translated name and an icon, which this module does not own: the shell hands
+// them over once at start and again after a language change. Without a label no close button is drawn (tests, early errors).
+const dialogChrome = { icon: null, closeLabel: '' };
+
+/** @param {{icon?: (name: string, o?: object) => Node, closeLabel?: string}} o */
+export function configureDialogs({ icon, closeLabel } = {}) {
+  if (icon !== undefined) dialogChrome.icon = icon;
+  if (closeLabel !== undefined) dialogChrome.closeLabel = String(closeLabel || '');
+}
+
 /**
  * Open a modal dialog.
  * @param {object} o
@@ -556,18 +583,21 @@ export const openDialogCount = () => openDialogs.size;
  * @param {string} o.title
  * @param {string} [o.description]
  * @param {Node[]} [o.body]
- * @param {{testid: string, label: string, kind?: 'primary'|'danger'|'quiet', disabled?: boolean,
+ * @param {{testid: string, label: string, kind?: 'primary'|'danger'|'quiet', disabled?: boolean, align?: 'start',
  *          onClick?: (ctrl) => (void|false)}[]} [o.actions]
  *        Every action button closes the dialog unless its onClick returns false.
- *        An action may carry `cancel: true` (the safe button) and `write: true` (registered with the write gate).
+ *        An action may carry `cancel: true` (the safe button), `write: true` (registered with the write gate) and
+ *        `align: 'start'` (a tertiary action, drawn at the left of the footer; the others stay at the right).
+ * @param {Node|null} [o.titleIcon] an icon drawn before the title (the danger icon of a destructive confirmation)
  * @param {boolean} [o.dismissible=true] false: Esc, backdrop and navigation cannot close it
+ * @param {boolean} [o.noX=false] true: no close button in the head (the footer already has a Close/Cancel button of the same name); Esc and the backdrop still close it
  * @param {'cancel'|'first'|string|HTMLElement} [o.focus] what gets focus first (m7): 'cancel' = the action marked
  *        `cancel: true` (else the testid 'dialog-cancel', else the first button), a data-testid of a field inside
  *        the dialog, or an element. Default: [data-autofocus], else the first button.
  * @param {(returnValue: string) => void} [o.onClose]
  * @returns {{dialog: HTMLDialogElement, buttons: Record<string, HTMLButtonElement>, close(value?: string): void}}
  */
-export function openDialog({ testid, title, description, body = [], actions = [], dismissible = true, focus, onClose, win } = {}) {
+export function openDialog({ testid, title, description, body = [], actions = [], dismissible = true, focus, onClose, win, titleIcon = null, noX = false } = {}) {
   const doc = getDoc();
   const returnTo = doc.activeElement;
   const titleId = `${testid}-title`;
@@ -606,7 +636,7 @@ export function openDialog({ testid, title, description, body = [], actions = []
       'button',
       {
         type: 'button',
-        class: ['btn', a.kind ? `btn--${a.kind}` : null],
+        class: ['btn', a.kind ? `btn--${a.kind}` : null, a.align === 'start' ? 'is-start' : null],
         testid: a.testid,
         disabled: a.disabled,
         write: a.write,
@@ -623,8 +653,24 @@ export function openDialog({ testid, title, description, body = [], actions = []
     buttons[a.testid] = btn;
     footer.append(btn);
   }
+  // The anatomy: a grabber (phones only), the head (title and close), the scrolling body, then the footer. A close button is drawn for
+  // a dismissible dialog once the shell has given it a name; it acts like Escape (a dialog that vetoes `cancel` stays open).
+  const closeBtn =
+    dismissible && !noX && dialogChrome.closeLabel
+      ? h('button', { type: 'button', class: 'btn btn--quiet btn--icon btn--sm dialog__close', testid: 'dialog-x', 'aria-label': dialogChrome.closeLabel, on: { click: () => requestClose() } }, dialogChrome.icon ? dialogChrome.icon('x') : '×')
+      : null;
+  function requestClose() {
+    if (closed) return;
+    const View = dlg.ownerDocument && dlg.ownerDocument.defaultView;
+    const ev = View && typeof View.Event === 'function' ? new View.Event('cancel', { cancelable: true }) : { type: 'cancel', cancelable: true, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() {} };
+    dlg.dispatchEvent(ev);
+    if (!ev.defaultPrevented) ctrl.close('');
+  }
   append(dlg, [
-    h('div', { class: 'dialog__body' }, h('h2', { class: 'dialog__title', id: titleId }, title), description ? h('p', { class: 'dialog__desc', id: descId }, description) : null, ...body, footer),
+    h('span', { class: 'grabber', 'aria-hidden': 'true' }),
+    h('div', { class: 'dialog__head' }, titleIcon, h('h2', { class: 'dialog__title', id: titleId }, title), closeBtn),
+    h('div', { class: 'dialog__body' }, description ? h('p', { class: 'dialog__desc', id: descId }, description) : null, ...body),
+    actions.length || footer.childNodes.length ? footer : null,
   ]);
   doc.body.append(dlg);
   dlg.showModal();
@@ -676,9 +722,10 @@ export function formField({ id, label, control, hint, testid }) {
 /**
  * Render the two feedback slots into their persistent live regions. The region
  * elements stay in the DOM (so assistive technology announces changes); only
- * their content changes. Returns {render} to call again after a language change.
+ * their content changes. `icon` (optional, js/widgets/icons.js) draws the status and alert icons and the dismiss cross.
+ * Returns {render} to call again after a language change.
  */
-export function mountFeedback(feedback, { statusEl, alertEl, t }) {
+export function mountFeedback(feedback, { statusEl, alertEl, t, icon }) {
   const one = (kind, el, message) => {
     if (!message) return fill(el);
     return fill(
@@ -686,8 +733,9 @@ export function mountFeedback(feedback, { statusEl, alertEl, t }) {
       h(
         'div',
         { class: ['feedback', `feedback--${kind}`], testid: `${kind}-message`, 'data-screen': message.scope || '' },
+        icon ? icon(kind === 'alert' ? 'alert' : 'checkc') : null,
         h('span', { class: 'feedback__text', testid: `${kind}-text` }, message.text),
-        h('button', { type: 'button', class: 'feedback__close', testid: `${kind}-dismiss`, 'aria-label': t('shell.dismiss'), on: { click: () => feedback.dismiss(kind) } }, '×'),
+        h('button', { type: 'button', class: 'feedback__close', testid: `${kind}-dismiss`, 'aria-label': t('shell.dismiss'), on: { click: () => feedback.dismiss(kind) } }, icon ? icon('x') : '×'),
       ),
     );
   };
@@ -701,10 +749,18 @@ export function mountFeedback(feedback, { statusEl, alertEl, t }) {
 }
 
 /**
- * Render the Activity log into a list element. Operation and result labels are
- * translated for display; the raw English op and result stay in data attributes.
+ * Render the Activity log into a list element (the drawer). Operation and result labels are translated for display; the raw
+ * English op and result stay in data attributes. A row: the time (tabular) and the result chip with its icon on the first line, the
+ * operation, then the target and the detail. `icon(name, {size})` is the sprite helper (passed in: this module does not import it).
  */
-export function mountActivity(log, { listEl, emptyEl, t, formatTime }) {
+export function mountActivity(log, { listEl, emptyEl, t, formatTime, icon = null }) {
+  const RESULT_ICON = { ok: 'check', error: 'alert', info: 'info' };
+  // the detail is a code (an error kind, a state) with optional counts; one without a translation (a number, a name) shows as it is
+  const detailText = (e) => {
+    const key = `activity.detail.${e.detail}`;
+    const text = t(key, e.params || undefined);
+    return text === key ? e.detail : text;
+  };
   const render = () => {
     const entries = log.entries();
     if (emptyEl) emptyEl.hidden = entries.length > 0;
@@ -715,10 +771,15 @@ export function mountActivity(log, { listEl, emptyEl, t, formatTime }) {
           'li',
           { class: ['activity__row', `is-${e.result}`], testid: 'activity-row', 'data-op': e.op, 'data-result': e.result },
           h('time', { class: 'activity__time', datetime: e.time }, formatTime(e.time)),
+          h(
+            'span',
+            { class: ['chip', 'activity__result', `activity__result--${e.result}`, e.result === 'ok' ? 'chip--ok' : e.result === 'error' ? 'chip--danger' : null] },
+            icon && RESULT_ICON[e.result] ? icon(RESULT_ICON[e.result], { size: 'sm' }) : null,
+            t(`activity.result.${e.result}`),
+          ),
           h('span', { class: 'activity__op' }, t(`activity.op.${e.op}`) === `activity.op.${e.op}` ? e.op : t(`activity.op.${e.op}`)),
-          h('span', { class: 'activity__target' }, e.target),
-          h('span', { class: ['activity__result', `activity__result--${e.result}`] }, t(`activity.result.${e.result}`)),
-          e.detail ? h('span', { class: 'activity__detail' }, e.detail) : null,
+          e.target ? h('span', { class: 'activity__target' }, e.target) : null,
+          e.detail ? h('span', { class: 'activity__detail' }, detailText(e)) : null,
         ),
       ),
     );

@@ -10,6 +10,11 @@ import { createCalendarSource } from '../../../src/js/views/calendar/source.js';
 import { CAL_A, CAL_B, CAL_RO, NOW, WEEK, all, doc, flush, keysOf, offCount, one, setup, single, text } from './calendar-helpers.mjs';
 import { change, choose, fire, type } from '../widgets/_dom.mjs';
 import { pushRecent } from '../../../src/js/calendar/tzprefs.js';
+import { createPersist } from '../../../src/js/store/persist.js';
+import { createIdbBackend } from '../../../src/js/store/persist-idb.js';
+import { scanCalendarText } from '../../../src/js/model/scan.js';
+import { createFakeIdb } from '../store/_fakeidb.mjs';
+import { createClock } from '../store/_helpers.mjs';
 
 const KEYS_ALL = 8; // events in the week of 2026-06-01 over the three calendars (see BASE_ITEMS)
 
@@ -17,6 +22,7 @@ async function mounted(opts = {}, params = WEEK) {
   const s = await setup(opts);
   const ctl = mount(s.ctx(params), s.deps);
   await flush(40);
+  await tick(s, 150); // the throttled renders of the first chunks (PARTIAL_RENDER_MS) run on the fake clock
   s.ctl = ctl;
   s.root = s.main.querySelector('[data-testid="calendar-screen"]');
   return s;
@@ -59,6 +65,30 @@ test('the screen answers at once: data-state loading first, the shell readiness 
   await flush(40);
   assert.equal(s.main.querySelector('[data-testid="calendar-screen"]').getAttribute('data-state'), 'ready');
   ctl.dispose();
+});
+
+test('a fresh week mount scrolls to the first visible hour with the 56 px fallback (7 h minus 10 px)', async () => {
+  const s = await mounted();
+  assert.equal(one(s.main, 'time-scroller').scrollTop, 7 * 56 - 10);
+  s.ctl.dispose();
+});
+
+test('phone strip dots: after the idle pass the strip day of an event carries data-has, and the grid is not redrawn', async () => {
+  const s = await mounted({ phone: true }, WEEK);
+  const grid = one(s.main, 'week-grid');
+  // the strip module is imported on demand (real I/O): wait for it, then let the fake 200 ms idle timer fire
+  for (let i = 0; i < 100 && all(s.main, 'week-strip-day').length === 0; i += 1) await new Promise((r) => setTimeout(r, 10));
+  for (let i = 0; i < 20 && !all(s.main, 'week-strip-day').some((n) => n.hasAttribute('data-has')); i += 1) {
+    await tick(s, 200);
+    await new Promise((r) => setTimeout(r, 5));
+  }
+  const days = all(s.main, 'week-strip-day');
+  assert.equal(days.length, 7);
+  const day = days.find((n) => n.getAttribute('data-date') === '2026-06-04'); // four events that day (see BASE_ITEMS)
+  assert.ok(day.hasAttribute('data-has'), 'the dot is set');
+  assert.equal(Number(day.getAttribute('data-has')) > 0, true);
+  assert.equal(one(s.main, 'week-grid'), grid, 'the dots never redraw the grid');
+  s.ctl.dispose();
 });
 
 test('stable toggling: off keeps the grid element, the scroller and every node (is-off), on flags them back', async () => {
@@ -137,7 +167,7 @@ test('a DAV change in an enabled calendar inserts the new node without rebuildin
 
 test('navigation: next week is a link, update() builds the new period and keeps toolbar and search text', async () => {
   const s = await mounted();
-  const toolbar = one(s.main, 'cal-toolbar');
+  const toolbar = one(s.main, 'page-toolbar');
   const search = one(s.main, 'cal-search');
   search.value = 'lun';
   assert.equal(one(s.main, 'cal-next').getAttribute('href'), '#/calendar/week/2026-06-10');
@@ -148,7 +178,7 @@ test('navigation: next week is a link, update() builds the new period and keeps 
   const grid = one(s.main, 'week-grid');
   await s.ctl.update(s.ctx({ view: 'week', date: '2026-06-10' }));
   assert.notEqual(one(s.main, 'week-grid'), grid);
-  assert.equal(one(s.main, 'cal-toolbar'), toolbar);
+  assert.equal(one(s.main, 'page-toolbar'), toolbar);
   assert.equal(one(s.main, 'cal-search'), search);
   assert.equal(search.value, 'lun');
   assert.equal(text(s.main, 'cal-status'), 'Week of Jun 8, 2026 · 1 event in 3 calendars');
@@ -195,7 +225,9 @@ test('day view and the phone week (3 days from the date)', async () => {
   const s = await mounted({}, { view: 'day', date: '2026-06-04' });
   assert.ok(one(s.main, 'day-grid'));
   assert.equal(all(s.main, 'week-day').length, 1);
-  assert.equal(one(s.main, 'period-heading').getAttribute('class'), 'period period--day');
+  const heading = one(s.main, 'period-heading');
+  assert.equal(heading.tagName.toLowerCase(), 'h1');
+  assert.equal(one(heading, 'cal-jump').textContent.startsWith('Thursday, June 4'), true);
   s.ctl.dispose();
   const p = await mounted({ phone: true }, WEEK);
   assert.deepEqual(all(p.main, 'week-day').map((n) => n.getAttribute('data-date')), ['2026-06-03', '2026-06-04', '2026-06-05']);
@@ -252,6 +284,21 @@ test('search: results as an agenda list in the URL state, the status line counts
   n.ctl.dispose();
 });
 
+test('search: one character is not searched; the screen shows the hint and no results (en and fr texts exist)', async () => {
+  const s = await mounted({}, { ...WEEK, q: 'l' });
+  assert.ok(one(s.main, 'search-results'));
+  assert.equal(all(s.main, 'event-row').length, 0);
+  assert.equal(one(s.main, 'cal-no-match').hidden, false);
+  assert.equal(one(s.main, 'cal-no-match').textContent, 'Type at least 2 characters to search.');
+  assert.equal(text(s.main, 'cal-status'), 'Type at least 2 characters to search.');
+  assert.equal(one(s.main, 'cal-search').value, 'l');
+  s.ctl.dispose();
+  const two = await mounted({}, { ...WEEK, q: 'lu' });
+  assert.ok(all(two.main, 'event-row').length > 0, 'two characters search');
+  assert.match(text(two.main, 'cal-status'), /match “lu”/);
+  two.ctl.dispose();
+});
+
 test('typing in the search box pushes q into the URL (debounced, replace)', async () => {
   const s = await mounted();
   const box = one(s.main, 'cal-search');
@@ -262,12 +309,23 @@ test('typing in the search box pushes q into the URL (debounced, replace)', asyn
   s.ctl.dispose();
 });
 
-test('"go to date" navigates to the same view at that date', async () => {
+test('the period is a button inside the h1; it opens the date picker and a chosen day navigates to the same view', async () => {
   const s = await mounted();
-  const input = one(s.main, 'cal-jump-input');
-  type(input, '2026-07-15');
-  change(input);
-  assert.equal(s.navs.at(-1).hash, '#/calendar/week/2026-07-15');
+  const heading = one(s.main, 'period-heading');
+  const jump = one(heading, 'cal-jump');
+  assert.equal(jump.tagName.toLowerCase(), 'button');
+  assert.equal(jump.getAttribute('aria-haspopup'), 'dialog');
+  assert.match(jump.getAttribute('aria-label'), /^Choose a date, 1–7 June 2026$/);
+  assert.equal(one(s.main, 'cal-jump-input'), null, 'the date field is gone');
+  fire(jump, 'click');
+  await flush(4);
+  const days = all(doc.body, 'cal-jump-picker-day');
+  assert.equal(days.length, 30, 'the picker opens on the month of the selected date');
+  const june = days.find((n) => n.getAttribute('data-date') === '2026-06-24');
+  assert.ok(june);
+  fire(june, 'click');
+  await flush(8);
+  assert.equal(s.navs.at(-1).hash, '#/calendar/week/2026-06-24');
   s.ctl.dispose();
 });
 
@@ -454,4 +512,393 @@ test('the source: the route key is the UID when unique in its calendar, else the
   assert.equal((await src.resolveEvent({ key: 'x'.repeat(300), cal: CAL_A })).state, 'notfound');
   src.dispose();
   assert.equal(NOW > 0, true);
+});
+
+// ------------------------------------------------------------------ stores stay resident, load state, progressive render (M1)
+
+test('leaving and coming back: the stores stay resident, the second mount downloads no event again and sends at most one sync REPORT per calendar', async () => {
+  const s = await mounted();
+  const gets = s.env.server.callsOf('MULTIGET').length;
+  assert.ok(gets >= 1);
+  const calendarA = s.calendars.store(CAL_A);
+  s.ctl.dispose();
+  assert.equal(s.calendars.isResident(CAL_A), true, 'dispose releases, it does not forget');
+  assert.deepEqual(s.calendars.activeHrefs(), [], 'nothing is polled while no screen holds the stores');
+  await s.env.clock.advance(30_000); // the next visit is more than 10 s later
+  const syncs = s.env.server.callsOf('SYNC').length;
+  const ctl2 = mount(s.ctx(WEEK), s.deps);
+  s.ctl = ctl2;
+  await flush(40);
+  await tick(s, 150);
+  assert.equal(s.env.server.callsOf('MULTIGET').length, gets, 'no second download of the events');
+  assert.ok(s.env.server.callsOf('SYNC').length - syncs <= 3, 'one sync per enabled calendar at most');
+  assert.equal(s.calendars.store(CAL_A), calendarA, 'the very same store');
+  assert.equal(all(s.main, 'event-chip').length, KEYS_ALL);
+  assert.equal(s.main.querySelector('[data-testid="calendar-screen"]').getAttribute('data-state'), 'ready');
+  ctl2.dispose();
+});
+
+test('the screen root carries data-load and data-fresh', async () => {
+  const s = await mounted();
+  const root = s.main.querySelector('[data-testid="calendar-screen"]');
+  assert.equal(root.getAttribute('data-load'), 'ready');
+  assert.equal(root.getAttribute('data-fresh'), 'fresh');
+  s.ctl.dispose();
+});
+
+test('a first load in chunks shows what has arrived, with at most one render per 100 ms and a "Loading n of total" suffix that is not read aloud', async () => {
+  const items = {};
+  for (let i = 0; i < 6; i++) items[`${CAL_A}c${i}.ics`] = single(`c${i}@example.org`, `Event ${i}`, { start: `2026060${1 + (i % 5)}T100000`, end: `2026060${1 + (i % 5)}T110000` });
+  const s = await setup({ items });
+  s.env.server.chunkSize = 2;
+  let release;
+  const held = new Promise((r) => (release = r));
+  s.env.server.chunkGate = async (n) => {
+    if (n === 1) await held;
+  };
+  const ctl = mount(s.ctx(WEEK), s.deps);
+  s.ctl = ctl;
+  await flush(40);
+  const root = s.main.querySelector('[data-testid="calendar-screen"]');
+  assert.equal(root.getAttribute('data-load'), 'partial');
+  const renders = () => all(s.main, 'event-chip').length;
+  // the first chunk is in the store, the throttled render has not run yet or runs once the clock passes 100 ms
+  await tick(s, 150);
+  assert.equal(renders(), 2, 'the first chunk is drawn');
+  const fresh = one(s.main, 'cal-fresh');
+  assert.ok(fresh, 'a suffix on the status line');
+  assert.match(fresh.textContent, /Loading 2 of 6/);
+  assert.equal(fresh.getAttribute('aria-hidden'), 'true');
+  release();
+  await flush(40);
+  await tick(s, 150);
+  assert.equal(renders(), 6);
+  assert.equal(root.getAttribute('data-load'), 'ready');
+  assert.equal(one(s.main, 'cal-fresh'), null);
+  ctl.dispose();
+});
+
+test('a partial chunk with nothing in the shown week is not repainted; the chunk that has something is; the final state is drawn once the load ends', async () => {
+  const items = {};
+  const inWeek = (i, n) => single(`${n}${i}@example.org`, `${n} ${i}`, { start: `2026060${1 + i}T100000`, end: `2026060${1 + i}T110000` });
+  const far = (i, n) => single(`${n}${i}@example.org`, `${n} ${i}`, { start: `2026090${1 + i}T100000`, end: `2026090${1 + i}T110000` });
+  // the server answers in insertion order, two items per chunk
+  for (let i = 0; i < 2; i++) items[`${CAL_A}a${i}.ics`] = inWeek(i, 'a'); // chunk 1: in the week
+  for (let i = 0; i < 2; i++) items[`${CAL_A}b${i}.ics`] = far(i, 'b'); // chunk 2: September
+  for (let i = 0; i < 2; i++) items[`${CAL_A}c${i}.ics`] = far(i + 2, 'c'); // chunk 3: September
+  for (let i = 0; i < 2; i++) items[`${CAL_A}d${i}.ics`] = inWeek(i + 2, 'd'); // chunk 4: in the week
+  const s = await setup({ items });
+  s.env.server.chunkSize = 2;
+  const gates = [];
+  s.env.server.chunkGate = async (n) => {
+    if (n >= 1) await new Promise((r) => gates.push(r));
+  };
+  let reads = 0;
+  const occ = s.calendars.occurrences;
+  s.calendars.occurrences = (...a) => (reads++, occ(...a));
+  const ctl = mount(s.ctx(WEEK), s.deps);
+  s.ctl = ctl;
+  await flush(40);
+  const root = s.main.querySelector('[data-testid="calendar-screen"]');
+  const chips = () => all(s.main, 'event-chip').length;
+  await tick(s, 150);
+  assert.equal(root.getAttribute('data-load'), 'partial');
+  assert.equal(chips(), 2, 'chunk 1 (in the week) is drawn');
+  const afterFirst = reads;
+  assert.ok(afterFirst >= 1);
+
+  gates.shift()(); // chunk 2: September only
+  await flush(40);
+  await tick(s, 2000);
+  assert.match(one(s.main, 'cal-fresh').textContent, /Loading 4 of 8/, 'the progress suffix still follows (it does not need a repaint)');
+  assert.equal(reads, afterFirst, 'no repaint for a chunk with nothing in the shown week');
+  gates.shift()(); // chunk 3: September only
+  await flush(40);
+  await tick(s, 2000);
+  assert.equal(reads, afterFirst, 'still none');
+
+  gates.shift()(); // chunk 4: two more events in the week, the load ends
+  await flush(40);
+  await tick(s, 2000);
+  assert.equal(root.getAttribute('data-load'), 'ready');
+  assert.equal(chips(), 4, 'the final render has everything of the week');
+  assert.equal(one(s.main, 'cal-fresh'), null);
+  ctl.dispose();
+});
+
+test('the final render is not held back by a repaint pause that is still running when the load ends', async () => {
+  const items = {};
+  for (let i = 0; i < 4; i++) items[`${CAL_A}c${i}.ics`] = single(`c${i}@example.org`, `Event ${i}`, { start: `2026060${1 + i}T100000`, end: `2026060${1 + i}T110000` });
+  const s = await setup({ items });
+  s.env.server.chunkSize = 2;
+  let release;
+  s.env.server.chunkGate = async (n) => {
+    if (n === 1) await new Promise((r) => (release = r));
+  };
+  const ctl = mount(s.ctx(WEEK), s.deps);
+  s.ctl = ctl;
+  await flush(40);
+  await tick(s, 150);
+  assert.equal(all(s.main, 'event-chip').length, 2);
+  release();
+  await flush(60); // the load ends; the fake clock does not advance: only a render that does not wait for the timer can show it
+  assert.equal(s.main.querySelector('[data-testid="calendar-screen"]').getAttribute('data-load'), 'ready');
+  assert.equal(all(s.main, 'event-chip').length, 4, 'drawn without waiting for the partial-render timer');
+  ctl.dispose();
+});
+
+test('the final render at the end of a load parses none of the in-window items: it is drawn after the warm-up, from the read cache (M1)', async () => {
+  const items = {};
+  for (let i = 0; i < 24; i++) items[`${CAL_A}c${i}.ics`] = single(`c${i}@example.org`, `Event ${i}`, { start: `2026060${1 + (i % 5)}T100000`, end: `2026060${1 + (i % 5)}T110000` });
+  const s = await setup({ items });
+  s.env.server.chunkSize = 4; // six chunks; the last one is held back
+  let release;
+  s.env.server.chunkGate = async (n) => {
+    if (n === 5) await new Promise((r) => (release = r));
+  };
+  // the warm-up yields for real (slices of a slow device), so a draw that does not wait for it would find items unparsed
+  const warm = s.calendars.warm;
+  s.calendars.warm = async (...a) => {
+    await flush(2);
+    return warm(...a);
+  };
+  const draws = [];
+  const occ = s.calendars.occurrences;
+  s.calendars.occurrences = (...a) => {
+    const before = s.calendars.stats().parsed;
+    const r = occ(...a);
+    draws.push(s.calendars.stats().parsed - before);
+    return r;
+  };
+  const ctl = mount(s.ctx(WEEK), s.deps);
+  s.ctl = ctl;
+  await flush(40);
+  await tick(s, 150);
+  assert.equal(s.main.querySelector('[data-testid="calendar-screen"]').getAttribute('data-load'), 'partial');
+  const parsedBefore = s.calendars.stats().parsed;
+  assert.ok(parsedBefore >= 20 && parsedBefore < 24, 'the held-back last chunk is not parsed yet');
+  const from = draws.length;
+  release();
+  await flush(80);
+  await tick(s, 2000);
+  assert.equal(s.main.querySelector('[data-testid="calendar-screen"]').getAttribute('data-load'), 'ready');
+  assert.equal(all(s.main, 'event-chip').length, 24);
+  assert.ok(draws.length > from, 'the load drew again');
+  assert.deepEqual(draws.slice(from).filter((n) => n > 0), [], 'no draw after the last chunk parsed an item itself');
+  assert.equal(s.calendars.stats().parsed, 24, 'each item was opened once');
+  ctl.dispose();
+});
+
+test('navigation: the warm-up of a period that was navigated away from stops, only the newest update() draws, and the draw is cheap (m3)', async () => {
+  const s = await mounted();
+  const warms = [];
+  const warm = s.calendars.warm;
+  s.calendars.warm = async (from, to, opts) => {
+    warms.push({ from, stop: opts && opts.stop });
+    await flush(2);
+    return warm(from, to, opts);
+  };
+  const drawn = [];
+  const occ = s.calendars.occurrences;
+  s.calendars.occurrences = (from, ...a) => (drawn.push(from), occ(from, ...a));
+  const u1 = s.ctl.update(s.ctx({ view: 'week', date: '2026-06-10' }));
+  await flush(1); // the first update is inside its warm-up
+  const u2 = s.ctl.update(s.ctx({ view: 'week', date: '2026-06-17' }));
+  await Promise.all([u1, u2]);
+  await flush(20);
+  assert.ok(warms.length >= 2);
+  const first = warms[0];
+  assert.notEqual(first.from, warms[warms.length - 1].from, 'two different periods were warmed');
+  assert.equal(first.stop(), true, 'the first update was overtaken: its warm-up stops at the next slice');
+  assert.ok(!drawn.includes(first.from), 'the overtaken period is never drawn');
+  assert.equal(text(s.main, 'cal-status'), 'Week of Jun 15, 2026 · 1 event in 3 calendars');
+  s.ctl.dispose();
+});
+
+test('opening an event after leaving the calendar uses the resident store: no download, only the hit and the series are opened', async () => {
+  const s = await setup();
+  const first = createCalendarSource({ storeCtx: s.storeCtx, app: s.app, t: s.t });
+  await first.load(CAL_A);
+  first.dispose();
+  const gets = s.env.server.callsOf('MULTIGET').length;
+  const before = s.calendars.stats().parsed;
+  const again = createCalendarSource({ storeCtx: s.storeCtx, app: s.app, t: s.t });
+  const r = await again.resolveEvent({ key: 'lunch@example.org', cal: CAL_A });
+  assert.equal(r.state, 'ok');
+  assert.equal(s.env.server.callsOf('MULTIGET').length, gets, 'no multiget');
+  // the hit plus the one series of the calendar (a series is always opened); the other five plain items are not
+  assert.ok(s.calendars.stats().parsed - before <= 2, `opened ${s.calendars.stats().parsed - before}`);
+  again.dispose();
+  assert.equal(s.calendars.isResident(CAL_A), true);
+});
+
+// ------------------------------------------------------------------ the local copy (M2): an offline start from IndexedDB
+
+const DB = 'radui-cache-0123456789abcdef0123456789abcdef';
+async function persistLayer(idb) {
+  const clock = createClock();
+  const timers = { setTimeout: (fn, ms) => { const id = clock.setTimeout(fn, ms); return () => clock.clearTimeout(id); } };
+  const persist = createPersist({ backend: createIdbBackend({ name: DB, factory: idb }), owner: DB, timers, now: clock.now });
+  assert.equal(await persist.open(), true);
+  return { persist, clock };
+}
+const settle = async (l) => {
+  await l.persist.flush();
+  await flush(10);
+  await l.clock.advance(80);
+  await l.persist.flush();
+  await flush(10);
+};
+
+test('offline start with a local copy: the events render with no DAV request, data-fresh is offline, the offline line shows; online again syncs', async () => {
+  const idb = createFakeIdb();
+  // an earlier visit fills the copy
+  const l1 = await persistLayer(idb);
+  const first = await mounted({ persist: l1.persist, scan: scanCalendarText });
+  assert.equal(keysOf(first.main).length, KEYS_ALL);
+  await settle(l1);
+  first.ctl.dispose();
+  first.env.session.dispose();
+  await settle(l1);
+  assert.ok(idb.peek(DB).items.length >= KEYS_ALL);
+
+  // a later visit: offline, nothing reachable
+  const l2 = await persistLayer(idb);
+  const s = await mounted({ persist: l2.persist, scan: scanCalendarText, online: false });
+  assert.equal(s.root.getAttribute('data-state'), 'ready');
+  assert.equal(keysOf(s.main).length, KEYS_ALL, 'the events come from the copy');
+  assert.equal(s.root.getAttribute('data-fresh'), 'offline');
+  assert.equal(s.env.server.calls.length, 0, 'no DAV request while offline');
+  assert.match(text(s.main, 'cal-fresh'), /^Offline: data from /);
+  assert.equal(s.root.getAttribute('data-load'), 'ready');
+  // the network is back: the scheduler syncs the registered calendars (a delta, with the stored tokens)
+  s.setOnline(true);
+  s.env.win.fire('online');
+  await flush(30);
+  assert.ok(s.env.server.callsOf('SYNC').length >= 3, 'one sync-collection per calendar');
+  assert.equal(s.env.server.callsOf('MULTIGET').length, 0, 'nothing changed: no multiget');
+  s.ctl.dispose();
+});
+
+test('a start with a local copy shows the cached events before any request answers (stale), then the first sync confirms them', async () => {
+  const idb = createFakeIdb();
+  const l1 = await persistLayer(idb);
+  const first = await mounted({ persist: l1.persist, scan: scanCalendarText });
+  await settle(l1);
+  first.ctl.dispose();
+  first.env.session.dispose();
+  await settle(l1);
+
+  const l2 = await persistLayer(idb);
+  const s = await setup({ persist: l2.persist, scan: scanCalendarText });
+  let release;
+  const hold = new Promise((r) => (release = r));
+  const orig = s.env.server.client.syncCollection;
+  s.env.server.client.syncCollection = async (...a) => {
+    await hold; // the server is slow
+    return orig(...a);
+  };
+  const ctl = mount(s.ctx(WEEK), s.deps);
+  await flush(40);
+  await tick(s, 150);
+  const root = s.main.querySelector('[data-testid="calendar-screen"]');
+  assert.equal(keysOf(s.main).length, KEYS_ALL, 'events visible while the sync is still pending');
+  assert.equal(root.getAttribute('data-fresh'), 'refreshing');
+  release();
+  await flush(40);
+  await tick(s, 150);
+  assert.equal(root.getAttribute('data-fresh'), 'fresh');
+  assert.equal(s.env.server.callsOf('MULTIGET').length, 0, 'the delta was empty');
+  ctl.dispose();
+});
+
+test('R5 M1/m1: during the first load the status line says "loading" (not "0 events in 0 calendars"), the skeleton is built only after 150 ms and goes with the data', async () => {
+  const s = await setup({ items: { [`${CAL_A}c0.ics`]: single('c0@example.org', 'Event 0', { start: '20260602T100000', end: '20260602T110000' }) } });
+  let release;
+  const held = new Promise((r) => (release = r));
+  s.env.server.chunkGate = async () => {
+    await held;
+  };
+  const ctl = mount(s.ctx(WEEK), s.deps);
+  s.ctl = ctl;
+  await flush(40);
+  const root = s.main.querySelector('[data-testid="calendar-screen"]');
+  assert.equal(root.getAttribute('data-load'), 'loading');
+  assert.equal(one(s.main, 'cal-status').textContent, 'Loading the calendars…', 'no "0 events in 0 calendars" while nothing has arrived');
+  assert.equal(s.main.querySelector('[data-testid="calendar-skeleton"]'), null, 'a warm entry never builds the skeleton: not before 150 ms');
+  await tick(s, 100);
+  assert.equal(s.main.querySelector('[data-testid="calendar-skeleton"]'), null);
+  await tick(s, 60);
+  const sk = one(s.main, 'calendar-skeleton');
+  assert.equal(sk.hidden, false);
+  assert.equal(sk.getAttribute('role'), 'status');
+  release();
+  await flush(40);
+  await tick(s, 150);
+  assert.equal(root.getAttribute('data-load'), 'ready');
+  assert.equal(one(s.main, 'calendar-skeleton').hidden, true);
+  assert.match(one(s.main, 'cal-status').textContent, /1 event in/);
+  ctl.dispose();
+});
+
+test('slow device: the mount, the first draw and the final draw are separate tasks (the screen yields between its phases)', async () => {
+  const s = await setup();
+  let yields = 0;
+  const marks = [];
+  const ctl = mount(s.ctx(WEEK), { ...s.deps, breatheMs: 0, yieldFn: () => (yields++, marks.push(s.main.querySelector('[data-testid="calendar-screen"]').getAttribute('data-state')), Promise.resolve()) });
+  await flush(40);
+  assert.equal(yields, 2, 'once before the first draw, once before the final draw');
+  assert.deepEqual(marks, ['loading', 'ready'], 'the first yield comes before anything is drawn, the second after the first draw');
+  assert.equal(s.main.querySelector('[data-testid="calendar-screen"]').getAttribute('data-state'), 'ready');
+  assert.equal(keysOf(s.main).length, KEYS_ALL);
+  ctl.dispose();
+});
+
+test('fast device: below the limit the screen never yields', async () => {
+  const s = await setup();
+  let yields = 0;
+  const ctl = mount(s.ctx(WEEK), { ...s.deps, breatheMs: 1e9, yieldFn: () => (yields++, Promise.resolve()) });
+  await flush(40);
+  assert.equal(yields, 0);
+  assert.equal(keysOf(s.main).length, KEYS_ALL);
+  ctl.dispose();
+});
+
+test('a screen disposed during a yield draws nothing', async () => {
+  const s = await setup();
+  let ctl;
+  ctl = mount(s.ctx(WEEK), { ...s.deps, breatheMs: 0, yieldFn: () => (ctl.dispose(), Promise.resolve()) });
+  await flush(40);
+  assert.equal(s.main.querySelector('[data-testid="calendar-screen"]'), null);
+});
+
+test('m2: a retry starts a new slice: a screen that sat in its error state for long does not yield as if its task had been running', async () => {
+  const s = await setup();
+  const origNow = performance.now;
+  let clock = 0;
+  performance.now = () => clock;
+  try {
+    const orig = s.env.server.client.syncCollection;
+    const origList = s.env.server.client.listItemEtags;
+    s.env.server.client.syncCollection = async () => {
+      throw new DavError('server', { status: 500 });
+    };
+    s.env.server.client.listItemEtags = async () => {
+      throw new DavError('server', { status: 500 });
+    };
+    let yields = 0;
+    const ctl = mount(s.ctx(WEEK), { ...s.deps, breatheMs: 100, yieldFn: () => (yields++, Promise.resolve()) });
+    await flush(60);
+    assert.equal(s.main.querySelector('[data-testid="calendar-screen"]').getAttribute('data-state'), 'error');
+    s.env.server.client.syncCollection = orig;
+    s.env.server.client.listItemEtags = origList;
+    clock = 60_000; // the user read the error for a minute
+    fire(one(s.main, 'btn-retry'), 'click');
+    await flush(60);
+    assert.equal(s.main.querySelector('[data-testid="calendar-screen"]').getAttribute('data-state'), 'ready');
+    assert.equal(yields, 0, 'the clock of the new load starts at its own beginning');
+    ctl.dispose();
+  } finally {
+    performance.now = origNow;
+  }
 });

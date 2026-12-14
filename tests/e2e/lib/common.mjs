@@ -60,15 +60,44 @@ for (const [vp, w, h] of [['phone', 390, 844], ['desktop', 1280, 800]])
 export const PHONE = { w: 390, h: 844 };
 export const DESKTOP = { w: 1280, h: 800 };
 
+/** CPU slowdown factor of this run (`E2E_CPU_THROTTLE`, 1 = off). Timing checks are information only above 1 (see `timing`). */
+export const CPU_THROTTLE = Math.max(1, Number(process.env.RADUI_E2E_CPU_THROTTLE) || 1);
+const throttleSessions = new WeakMap();
+/** Slows the CPU of this page through CDP when a throttle is set; the session stays referenced so the emulation lasts as long as the page. */
+export async function throttlePage(ctx, page) {
+  if (CPU_THROTTLE <= 1) return;
+  const cdp = await ctx.newCDPSession(page);
+  await cdp.send('Emulation.setCPUThrottlingRate', { rate: CPU_THROTTLE });
+  throttleSessions.set(page, cdp);
+}
+/**
+ * Offline on/off for a page. With a CPU-throttle session attached, Chromium keeps `navigator.onLine` true after a reload although
+ * the network is off (the shell then shows no offline banner), so the throttle session emulates the network state as well.
+ */
+export async function setOffline(ctx, page, offline) {
+  await ctx.setOffline(offline);
+  const cdp = throttleSessions.get(page);
+  if (!cdp) return;
+  await cdp.send('Network.enable');
+  await cdp.send('Network.emulateNetworkConditions', { offline, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+}
+/** A timing check: a real check at full speed, an INFO line under CPU throttle (the numbers are then a measurement, not a verdict). */
+export function timing(ok, name, detail = '') {
+  if (CPU_THROTTLE <= 1) return check(ok, name, detail);
+  info(`timing (${CPU_THROTTLE}x CPU throttle, information only): ${name}: ${ok ? 'met' : 'MISSED'}${detail ? ` (${detail})` : ''}`);
+  return ok;
+}
+
 /** A fresh context + page with collectors. `watch.external` lists requests to any host other than the stack's. */
-export async function openPage(browser, { w = 1280, h = 800, scheme = 'light', lang = 'en', cdpAuth = false, acceptDownloads = true, storageState, sw = 'allow', timezoneId } = {}) {
-  const ctx = await browser.newContext({ viewport: { width: w, height: h }, colorScheme: scheme, locale: lang === 'fr' ? 'fr-FR' : 'en-US', reducedMotion: 'reduce', acceptDownloads, storageState, serviceWorkers: sw, ...(timezoneId ? { timezoneId } : {}) });
+export async function openPage(browser, { w = 1280, h = 800, scheme = 'light', lang = 'en', cdpAuth = false, acceptDownloads = true, storageState, sw = 'allow', timezoneId, touch = false } = {}) {
+  const ctx = await browser.newContext({ viewport: { width: w, height: h }, ...(touch ? { hasTouch: true, isMobile: true } : {}), colorScheme: scheme, locale: lang === 'fr' ? 'fr-FR' : 'en-US', reducedMotion: 'reduce', acceptDownloads, storageState, serviceWorkers: sw, ...(timezoneId ? { timezoneId } : {}) });
   await ctx.addInitScript(() => {
     window.__csp = [];
     window.__dialogs = [];
     document.addEventListener('securitypolicyviolation', (e) => window.__csp.push(`${e.violatedDirective} ${e.blockedURI}`));
   });
   const page = await ctx.newPage();
+  await throttlePage(ctx, page);
   const watch = { errors: [], expected: [], pageErrors: [], csp: [], failed: [], external: [], dialogs: [], challenges: [], authRequired: 0, wwwAuth: [], http: [] };
   page.on('console', (m) => {
     if (m.type() !== 'error') return;
@@ -180,6 +209,84 @@ export async function go(page, hash) {
   await ready(page);
 }
 
+// ----------------------------------------------------------------------- moved controls (redesign D14)
+// Controls that moved into a menu, the account menu or the phone "Plus" sheet are not on screen until their opener is
+// used. These helpers open whatever is needed first, so a scenario names the control and not its path. Each also works
+// while the control is still where it always was (it is visible: nothing to open).
+const pageOf = (scope) => (typeof scope.page === 'function' ? scope.page() : scope);
+
+/** Open the closed container (overflow menu, account menu, Plus sheet) that holds the test id, if it is closed. */
+async function reveal(scope, testid, depth = 0) {
+  const target = scope.getByTestId(testid).first();
+  if (await target.isVisible() || depth > 3) return target;
+  const page = pageOf(scope);
+  const holder = await target.evaluate((e) => {
+    const m = e.closest('[data-menu]');
+    if (m) return { kind: 'menu', id: m.id };
+    if (e.closest('#account-menu')) return { kind: 'account' };
+    if (e.closest('#nav-more-sheet')) return { kind: 'more' };
+    return null;
+  }).catch(() => null);
+  if (!holder) return target;
+  if (holder.kind === 'menu') {
+    const opener = page.locator(`[aria-controls="${holder.id}"]`).first();
+    await reveal(page, (await opener.getAttribute('data-testid', { timeout: 4000 })) || 'nav-more', depth + 1);
+    await opener.click({ timeout: 4000 });
+  } else if (holder.kind === 'account') {
+    // on a desktop the account button opens the popover; on a phone the menu is already open inside the sheet (reveal() above opened it)
+    await reveal(page, 'account-button', depth + 1);
+    if (!(await target.isVisible())) await tid(page, 'account-button').click();
+  } else {
+    await tid(page, 'nav-more').click();
+  }
+  return target;
+}
+
+/** Click a control wherever it lives now (inside an overflow menu, the account menu, the Plus sheet). */
+export async function act(scope, testid) {
+  // a list that redraws between opening the menu and the click (the collections list does, once, when the grants arrive)
+  // replaces the menu: the id looked up first is gone. Start again from the scope, a few times, with a short wait.
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const target = await reveal(scope, testid);
+      await target.click({ timeout: attempt < 2 ? 4000 : 30000 });
+      return;
+    } catch (e) {
+      if (attempt >= 2) throw e;
+      await sleep(300);
+    }
+  }
+}
+
+/** Choose a value of a select, a menu-select or a choice segment (radios) by its test id. */
+export async function pick(scope, testid, value, opts = {}) {
+  const target = await reveal(scope, testid);
+  const kind = await target.evaluate((e) => (e.tagName === 'SELECT' ? 'select' : e.tagName === 'FIELDSET' ? 'seg' : 'other'));
+  if (kind === 'select') await target.selectOption(value, opts);
+  else if (kind === 'seg') await target.locator(`input[value="${value}"]`).check(opts);
+  else throw new Error(`pick(): ${testid} is neither a select nor a choice segment`);
+}
+
+/** The current value of a select, an input or a choice segment (its data-value). */
+export async function picked(scope, testid) {
+  return scope.getByTestId(testid).first().evaluate((e) => (e.tagName === 'FIELDSET' ? e.getAttribute('data-value') : e.value));
+}
+
+/** Sign out through whatever holds the button now (the top bar today, the account menu later). */
+export async function signOut(page) {
+  await act(page, 'btn-sign-out');
+}
+
+/** Show a search field that a phone folds behind a header icon (`search-toggle`), then return its locator. */
+export async function openSearch(page, testid) {
+  const field = tid(page, testid);
+  if (!(await field.isVisible())) {
+    const toggle = tid(page, 'search-toggle');
+    if (await toggle.isVisible()) await toggle.click();
+  }
+  return field;
+}
+
 export const shot = (page, name) => page.screenshot({ path: path.join(SHOTS, name + '.png'), fullPage: true });
 export const shotViewport = (page, name) => page.screenshot({ path: path.join(SHOTS, name + '.png') });
 
@@ -204,12 +311,12 @@ export async function accessibility(page, label, { known = KNOWN_A11Y } = {}) {
     await cdp.send('DOM.enable');
     await cdp.send('Accessibility.enable');
     // controls inside a closed <details> (content-visibility: hidden) are not on screen and not in the accessibility tree
-    // with a modal dialog open the page behind it is inert: only the dialog is audited
+    // with a modal dialog or the phone sheet open the page behind it is inert (not in the accessibility tree): only the dialog or sheet is audited
     await page.evaluate(() => {
       const modal = document.querySelector('dialog[open]');
       for (const e of document.querySelectorAll('body *')) {
         const hiddenByCss = typeof e.checkVisibility === 'function' && !e.checkVisibility({ contentVisibilityAuto: true, visibilityProperty: true });
-        if (hiddenByCss || (modal && !modal.contains(e) && !e.contains(modal))) e.setAttribute('data-e2e-hidden', '');
+        if (hiddenByCss || e.closest('[inert]') || (modal && !modal.contains(e) && !e.contains(modal))) e.setAttribute('data-e2e-hidden', '');
       }
     });
     const { root } = await cdp.send('DOM.getDocument', { depth: -1 });
@@ -261,7 +368,7 @@ const CONTRAST_FN = () => {
     // computed colour-mix() values come back as color(srgb r g b / a) with channels in 0..1
     const x = /color\(srgb ([^)]+)\)/.exec(c);
     if (x) {
-      const p = x[1].split(/[ /]+/).filter(Boolean).map(Number);
+      const p = x[1].split(/[ /]+/).filter(Boolean).map((v) => (v === 'none' ? 0 : v.endsWith('%') ? Number(v.slice(0, -1)) / 100 : Number(v)));
       return { r: p[0] * 255, g: p[1] * 255, b: p[2] * 255, a: p.length > 3 ? p[3] : 1 };
     }
     return null;
@@ -308,7 +415,7 @@ const CONTRAST_FN = () => {
   }
   const root = getComputedStyle(document.documentElement);
   const tok = (name) => parse((() => { const d = document.createElement('i'); d.style.color = root.getPropertyValue(name); document.body.append(d); const c = getComputedStyle(d).color; d.remove(); return c; })());
-  const pairs = [['--ink', '--bg', 4.5], ['--ink', '--surface', 4.5], ['--ink-2', '--surface', 4.5], ['--ink-3', '--surface', 4.5], ['--ink-3', '--bg', 4.5], ['--accent-ink', '--accent', 4.5], ['--accent-strong', '--accent-soft', 4.5], ['--accent', '--surface', 4.5], ['--danger', '--surface', 4.5], ['--danger', '--danger-soft', 4.5], ['--warn', '--warn-soft', 4.5], ['--ok', '--ok-soft', 4.5], ['--control', '--surface', 3], ['--focus', '--bg', 3]];
+  const pairs = [['--ink', '--bg', 4.5], ['--ink', '--surface', 4.5], ['--ink-2', '--surface', 4.5], ['--ink-3', '--surface', 4.5], ['--ink-3', '--bg', 4.5], ['--accent-ink', '--accent', 4.5], ['--accent-text', '--accent-soft', 4.5], ['--accent-text', '--surface', 4.5], ['--ink-3', '--surface-2', 4.5], ['--ink-3', '--sunken', 4.5], ['--info', '--info-soft', 4.5], ['--accent', '--surface', 4.5], ['--danger', '--surface', 4.5], ['--danger', '--danger-soft', 4.5], ['--warn', '--warn-soft', 4.5], ['--ok', '--ok-soft', 4.5], ['--control', '--surface', 3], ['--focus', '--bg', 3]];
   for (const [f, b, need] of pairs) { const x = ratio(tok(f), tok(b)); out.tokens.push({ pair: `${f} on ${b}`, ratio: Math.round(x * 100) / 100, need, ok: x >= need }); }
   out.min = Math.round(out.min * 100) / 100;
   return out;

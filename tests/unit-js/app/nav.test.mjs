@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { NAV_ITEMS, TOPBAR_ITEMS, ENABLED_SLICES, navVisible, navCurrent, applyNav, renderNotFound } from '../../../src/js/app.js';
+import { NAV_ITEMS, ENABLED_SLICES, navVisible, navCurrent, applyNav, renderNotFound } from '../../../src/js/app.js';
 import { renderComingSoon, comingSoonNameKey } from '../../../src/js/views/comingsoon.js';
 import { parseHash, resolveRoute, LANDING_HASH } from '../../../src/js/router.js';
 import { SCREENS, loadScreen } from '../../../src/js/screens.js';
@@ -20,9 +20,9 @@ const html = readFileSync(new URL('../../../src/index.html', import.meta.url), '
 const ids = (items) => items.map((n) => n.id);
 const visibleIds = (opts) => ids(NAV_ITEMS.filter((n) => navVisible(n, opts)));
 
-test('navigation entries, in desktop rail order: Calendar, Tasks, Contacts, Collections, Users, Settings, Diagnostics', () => {
-  assert.deepEqual(ids(NAV_ITEMS), ['nav-calendar', 'nav-tasks', 'nav-contacts', 'nav-collections', 'nav-users', 'nav-settings', 'nav-debug']);
-  assert.deepEqual(NAV_ITEMS.map((n) => n.hash), ['#/calendar', '#/tasks', '#/contacts', '#/collections', '#/users', '#/settings', '#/debug']);
+test('navigation entries, in desktop rail order: Calendar, Tasks, Contacts, Collections, Users, Diagnostics, Settings', () => {
+  assert.deepEqual(ids(NAV_ITEMS), ['nav-calendar', 'nav-tasks', 'nav-contacts', 'nav-collections', 'nav-users', 'nav-debug', 'nav-settings']);
+  assert.deepEqual(NAV_ITEMS.map((n) => n.hash), ['#/calendar', '#/tasks', '#/contacts', '#/collections', '#/users', '#/debug', '#/settings']);
   assert.equal(NAV_ITEMS.find((n) => n.id === 'nav-contacts').hash, LANDING_HASH);
   for (const n of NAV_ITEMS) {
     assert.ok(en[n.key] && fr[n.key], n.key);
@@ -30,26 +30,31 @@ test('navigation entries, in desktop rail order: Calendar, Tasks, Contacts, Coll
     assert.match(html, new RegExp(`data-i18n="${n.key.replace('.', '\\.')}"`));
     assert.ok(Object.isFrozen(n), n.id);
   }
-  assert.ok(Object.isFrozen(NAV_ITEMS) && Object.isFrozen(TOPBAR_ITEMS) && Object.isFrozen(ENABLED_SLICES));
-  // phones: four tabs (Calendar, Tasks, Contacts, Collections); the other three are rail-only
-  assert.deepEqual(ids(NAV_ITEMS.filter((n) => !n.rail)), ['nav-calendar', 'nav-tasks', 'nav-contacts', 'nav-collections']);
-  assert.deepEqual(ids(TOPBAR_ITEMS), ['topbar-users', 'topbar-settings']);
-  for (const n of TOPBAR_ITEMS) assert.match(html, new RegExp(`id="${n.id}" href="${n.hash}" data-testid="${n.id}"`), n.id);
+  assert.ok(Object.isFrozen(NAV_ITEMS) && Object.isFrozen(ENABLED_SLICES));
+  // rail groups and phone places: four main entries are the bottom tabs, the rest live in the "More" sheet
+  assert.deepEqual(ids(NAV_ITEMS.filter((n) => n.group === 'main')), ['nav-calendar', 'nav-tasks', 'nav-contacts', 'nav-collections']);
+  assert.deepEqual(ids(NAV_ITEMS.filter((n) => n.group === 'admin')), ['nav-users', 'nav-debug']);
+  assert.deepEqual(ids(NAV_ITEMS.filter((n) => n.group === 'foot')), ['nav-settings']);
+  assert.deepEqual(ids(NAV_ITEMS.filter((n) => n.phone === 'tab')), ['nav-calendar', 'nav-tasks', 'nav-contacts', 'nav-collections']);
+  assert.deepEqual(ids(NAV_ITEMS.filter((n) => n.phone === 'more')), ['nav-users', 'nav-debug', 'nav-settings']);
+  assert.ok(NAV_ITEMS.every((n) => ['main', 'admin', 'foot'].includes(n.group) && ['tab', 'more'].includes(n.phone)));
+  // the markup puts each entry in its place: tabs in the main list, the others inside the sheet that the fifth tab opens
+  const sheet = html.slice(html.indexOf('id="nav-more-sheet"'));
+  for (const n of NAV_ITEMS) assert.equal(sheet.includes(`id="${n.id}"`), n.phone === 'more', `${n.id} placement`);
+  assert.ok(html.indexOf('id="nav-users"') < html.indexOf('id="nav-debug"') && html.indexOf('id="nav-debug"') < html.indexOf('id="activity-toggle"') && html.indexOf('id="activity-toggle"') < html.indexOf('id="nav-settings"') && html.indexOf('id="nav-settings"') < html.indexOf('id="account-button"'), 'DOM (and tab) order of the rail');
 });
 
 test('ENABLED_SLICES: Calendar is on since slice 3b (E2E `calendar` passed), Tasks since slice 3c (E2E `tasks` passed); Users only for administrators', () => {
   assert.ok(['base', '3a', '3a-users', '3b', '3c'].every((x) => ENABLED_SLICES.includes(x)));
-  assert.deepEqual(visibleIds({ admin: false }), ['nav-calendar', 'nav-tasks', 'nav-contacts', 'nav-collections', 'nav-settings', 'nav-debug']);
-  const base = ['nav-contacts', 'nav-collections', 'nav-settings', 'nav-debug'];
+  assert.deepEqual(visibleIds({ admin: false }), ['nav-calendar', 'nav-tasks', 'nav-contacts', 'nav-collections', 'nav-debug', 'nav-settings']);
+  const base = ['nav-contacts', 'nav-collections', 'nav-debug', 'nav-settings'];
   const withUsers = ['base', '3a', '3a-users'];
   assert.deepEqual(visibleIds({ admin: false, slices: withUsers }), base, 'a non-admin never gets the Users entry');
-  assert.deepEqual(visibleIds({ admin: true, slices: withUsers }), ['nav-contacts', 'nav-collections', 'nav-users', 'nav-settings', 'nav-debug']);
+  assert.deepEqual(visibleIds({ admin: true, slices: withUsers }), ['nav-contacts', 'nav-collections', 'nav-users', 'nav-debug', 'nav-settings']);
   assert.deepEqual(visibleIds({ admin: true, slices: [...withUsers, '3b', '3c'] }), ids(NAV_ITEMS), 'every slice on: everything for an admin');
   assert.deepEqual(visibleIds({ admin: false, slices: [...withUsers, '3b', '3c'] }), ids(NAV_ITEMS.filter((n) => !n.admin)));
   assert.deepEqual(visibleIds({ admin: true, slices: [] }), [], 'no slice, no entry');
-  assert.equal(navVisible(TOPBAR_ITEMS[0], { admin: true, slices: withUsers }), true);
-  assert.equal(navVisible(TOPBAR_ITEMS[0], { admin: false, slices: withUsers }), false);
-  assert.equal(navVisible(TOPBAR_ITEMS[1], { admin: false }), true, 'settings is for everyone');
+  assert.equal(navVisible(NAV_ITEMS.find((n) => n.id === 'nav-settings'), { admin: false }), true, 'settings is for everyone');
 });
 
 test('navCurrent: every route of a family marks its own entry; hidden entries and other routes mark none', () => {
@@ -72,7 +77,7 @@ test('navCurrent: every route of a family marks its own entry; hidden entries an
 });
 
 test('applyNav: hidden while signed out, shown and aria-current set when signed in; entries follow admin and slices', () => {
-  const els = new Map(['main-nav', 'btn-sign-out', ...ids(NAV_ITEMS), ...ids(TOPBAR_ITEMS)].map((id) => [id, new FakeElement('a')]));
+  const els = new Map(['main-nav', 'btn-sign-out', 'nav-admin-label', 'nav-more', 'nav-back-bar', ...ids(NAV_ITEMS)].map((id) => [id, new FakeElement('a')]));
   const get = (id) => els.get(id) || null;
   const shown = (list) => ids(list).filter((id) => !els.get(id).hidden);
   assert.equal(applyNav(get, route('#/login'), false), null);
@@ -84,13 +89,16 @@ test('applyNav: hidden while signed out, shown and aria-current set when signed 
   assert.equal(els.get('btn-sign-out').hidden, false);
   assert.equal(els.get('nav-contacts').getAttribute('aria-current'), 'page');
   assert.equal(els.get('nav-collections').hasAttribute('aria-current'), false);
-  assert.deepEqual(shown(NAV_ITEMS), ['nav-calendar', 'nav-tasks', 'nav-contacts', 'nav-collections', 'nav-settings', 'nav-debug'], 'non-admin, slices 3a, 3b and 3c');
-  assert.deepEqual(shown(TOPBAR_ITEMS), ['topbar-settings']);
+  assert.deepEqual(shown(NAV_ITEMS), ['nav-calendar', 'nav-tasks', 'nav-contacts', 'nav-collections', 'nav-debug', 'nav-settings'], 'non-admin, slices 3a, 3b and 3c');
+  assert.equal(els.get('nav-admin-label').hidden, true, 'no Administration label without Users: Diagnostics is not an admin-only entry');
+  assert.equal(els.get('nav-back-bar').hidden, true, 'Contacts is a tab: no back arrow to the sheet');
+  assert.equal(els.get('nav-more').hasAttribute('data-current'), false);
   applyNav(get, route('#/collections'), true);
   assert.equal(els.get('nav-contacts').hasAttribute('aria-current'), false);
   assert.equal(els.get('nav-collections').getAttribute('aria-current'), 'page');
   assert.equal(applyNav(get, route('#/settings'), true), 'nav-settings');
-  assert.equal(els.get('topbar-settings').getAttribute('aria-current'), 'page');
+  assert.equal(els.get('nav-more').getAttribute('data-current'), 'true', 'a page of the sheet marks the More tab');
+  assert.equal(els.get('nav-back-bar').hidden, false, 'and offers the back arrow to the sheet');
   assert.equal(applyNav(get, route('#/calendar'), true), 'nav-calendar'); // slice 3b is on
   assert.equal(NAV_ITEMS.filter((n) => els.get(n.id).hasAttribute('aria-current')).length, 1);
   assert.equal(applyNav(get, route('#/tasks'), true), 'nav-tasks'); // slice 3c is on
@@ -101,12 +109,14 @@ test('applyNav: hidden while signed out, shown and aria-current set when signed 
   const opts = { admin: true, slices: ['base', '3a', '3a-users', '3b', '3c'] };
   applyNav(get, route('#/users/bob'), true, opts);
   assert.deepEqual(shown(NAV_ITEMS), ids(NAV_ITEMS));
-  assert.deepEqual(shown(TOPBAR_ITEMS), ['topbar-users', 'topbar-settings']);
+  assert.equal(els.get('nav-admin-label').hidden, false, 'the Administration label is drawn when Users is offered');
   assert.equal(els.get('nav-users').getAttribute('aria-current'), 'page');
-  assert.equal(els.get('topbar-users').getAttribute('aria-current'), 'page');
   applyNav(get, route('#/users/bob'), true, { ...opts, admin: false });
   assert.equal(els.get('nav-users').hidden, true);
-  assert.equal(els.get('topbar-users').hidden, true);
+  assert.equal(els.get('nav-admin-label').hidden, true);
+  assert.equal(els.get('nav-more').hasAttribute('data-current'), false, 'a hidden entry is never current');
+  applyNav(get, route('#/contacts'), false, opts);
+  assert.equal(els.get('nav-admin-label').hidden, true, 'signed out: no label');
   assert.doesNotThrow(() => applyNav(() => null, route('#/contacts'), true));
 });
 

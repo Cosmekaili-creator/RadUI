@@ -14,8 +14,8 @@ test('recurrence "Ends": the radios share one grid column and the row wrappers a
 
 test('task form: one spacing token drives every vertical gap', () => {
   const c = css('tasks');
-  assert.match(c, /\.tform \{ --tform-gap: var\(--s4\); \}/);
-  for (const sel of ['.tform .form, .tform .form__fields', '.tform .form__grid', '.tform__times', '.tform__when']) {
+  assert.match(c, /\.tform \{ --tform-gap: var\(--s4\);/);
+  for (const sel of ['.tform .form__fields', '.tform .form__grid', '.tform__times', '.tform__when']) {
     const i = c.indexOf(`${sel} {`);
     assert.ok(i >= 0, sel);
     assert.match(c.slice(i, c.indexOf('}', i)), /var\(--tform-gap\)/, sel);

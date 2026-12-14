@@ -18,14 +18,15 @@ const read = (f) => readFileSync(join(dir, f), 'utf8');
 const stripComments = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
 
 test('the widget modules exist', () => {
-  for (const f of ['datefield', 'timefield', 'dialogs', 'avatar', 'repeatable', 'picker', 'progress', 'fold', 'fieldkit', 'timing']) assert.ok(files.includes(`${f}.js`), f);
+  for (const f of ['datefield', 'timefield', 'dialogs', 'avatar', 'repeatable', 'picker', 'progress', 'fold', 'fieldkit', 'timing', 'icons', 'menu', 'popover', 'seg', 'pagehead', 'search', 'card']) assert.ok(files.includes(`${f}.js`), f);
 });
 
 test('SPDX header, no raw HTML, no style attribute, no inline handler, no external URL, no eval', () => {
   for (const f of [...files.map((x) => `js/widgets/${x}`), 'css/widgets.css', 'i18n/en.widgets.js', 'i18n/fr.widgets.js']) {
     const text = readFileSync(join(SRC, f), 'utf8');
     assert.match(text.split('\n').slice(0, 3).join('\n'), /SPDX-License-Identifier: AGPL-3\.0-or-later/, f);
-    const code = f.endsWith('.js') ? stripComments(text) : text;
+    // the SVG namespace identifier (icons.js) is a name, never fetched
+    const code = (f.endsWith('.js') ? stripComments(text) : text).replace('http://www.w3.org/2000/svg', '');
     assert.equal(/https?:\/\//i.test(code), false, `${f}: absolute URL`);
     if (f.endsWith('.js')) {
       assert.equal(/\.innerHTML|\.outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function|srcdoc/.test(code), false, `${f}: raw HTML or eval`);

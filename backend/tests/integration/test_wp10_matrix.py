@@ -165,8 +165,9 @@ class LetterMatrix(unittest.TestCase):
         s = self.s
         r = s.dav("PROPFIND", "/%s/" % row.cal, "alice", PROPFIND, D_HDR)
         if r.status == 404:
-            self.assertEqual(s.mkcalendar("alice", row.principal, "cal").status,
-                             201)
+            # earlier cells (DELETE collection) leave the grants behind
+            self.assertEqual(s.mkcalendar_over_grants(
+                "alice", row.principal, "cal").status, 201)
         for seed in seeds + ["item1"]:
             r = s.dav("PUT", "/%s/%s.ics" % (row.cal, seed), "alice",
                       support.ics_event(seed), ICS)
@@ -190,6 +191,14 @@ class LetterMatrix(unittest.TestCase):
                         if v.pre else 403
                 elif v.full:
                     want = FIXED_OK.get(method, "2xx")
+                    if method == "PUT whole collection" and any(
+                            "%s/%s" % (g.owner, g.collection) == row.cal
+                            for g in model.grants):
+                        # plugin guard: a whole-collection PUT over a path
+                        # that has grants could re-create a deleted
+                        # collection and silently re-share it (docs/
+                        # SECURITY-MODEL.md, threat 14)
+                        want = 403
                 else:
                     want = 403
             ok = (200 <= got < 300) if want == "2xx" else got == want

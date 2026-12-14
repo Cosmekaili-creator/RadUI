@@ -1,18 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Month view (RUN3 WP B3a): a skeleton of day cells built once per period, filled with keyed event chips.
+// Month view (RUN3 WP B3a, restyled in R2): a skeleton of day cells built once per period, filled with keyed event chips.
 // Desktop: chips in the cells ("+N more" opens the day). Phone: a dot overview plus the selected day's list.
 // `apply(model)` only inserts, removes or flags nodes; the grid element, focus and scroll stay.
 // Test ids: month-grid, month-cell, month-day, month-more, btn-new-event-at; chips `event-chip`.
 
 import { h } from '../../ui.js';
 import { monthCells } from '../../calendar/layout.js';
-import { dateMs } from '../../calendar/grid.js';
+import { dateMs, weekdayOf } from '../../calendar/grid.js';
 import { calendarHash, cleanQuery, dateText, dayOf, longDayText, newEventHash } from './common.js';
 import { createNodeSet } from './keyed.js';
 import { buildChip, buildDot, buildRow, sigOf } from './nodes.js';
 
 export const MAX_CHIPS = 3;
-export const MAX_DOTS = 6;
+export const MAX_DOTS = 4;
 
 /** @param {{t: Function, tp: Function, lang: string, phone: boolean, query?: object}} o */
 export function createMonthView({ t, tp, lang, phone, range, tz, use24h, query = {} }) {
@@ -22,7 +22,7 @@ export function createMonthView({ t, tp, lang, phone, range, tz, use24h, query =
     { class: 'month__head', role: 'row' },
     Array.from({ length: 7 }, (_, i) => {
       const iso = range.days[i];
-      return h('div', { class: 'month__dow', role: 'columnheader', 'aria-label': dateText(iso, { weekday: 'long' }, lang) }, dateText(iso, { weekday: phone ? 'narrow' : 'short' }, lang));
+      return h('div', { class: 'month__dow', role: 'columnheader', 'aria-label': dateText(iso, { weekday: 'long' }, lang) }, dateText(iso, { weekday: phone ? 'narrow' : 'long' }, lang));
     }),
   );
   const rows = [];
@@ -34,7 +34,7 @@ export function createMonthView({ t, tp, lang, phone, range, tz, use24h, query =
       const box = h('div', { class: phone ? 'mcell__dots' : 'mcell__items' });
       const more = phone ? null : h('a', { class: 'mcell__more', href: calendarHash('day', date, query), testid: 'month-more', hidden: true });
       const add = phone ? null : h('a', { class: 'mcell__add', href: newEventHash(cleanQuery({ date })), testid: 'btn-new-event-at', 'aria-label': t('cal.newEventAt', { day: longDayText(dateMs(date), { lang }) }) }, '+');
-      const cell = h('div', { class: ['mcell', date.slice(0, 7) !== range.month && 'mcell--out', date === range.date && phone && 'mcell--selected'], role: 'gridcell', 'data-date': date, testid: 'month-cell' }, num, add, box, more);
+      const cell = h('div', { class: ['mcell', date.slice(0, 7) !== range.month && 'mcell--out', weekdayOf(date) >= 6 && 'mcell--weekend', date === range.date && phone && 'mcell--selected'], role: 'gridcell', 'data-date': date, testid: 'month-cell' }, num, add, box, more);
       cells.set(date, { cell, num, box, more, set: createNodeSet(box), date });
       rowCells.push(cell);
     }
@@ -78,7 +78,7 @@ export function createMonthView({ t, tp, lang, phone, range, tz, use24h, query =
             id: rec.key,
             sig: sigOf(rec, `${phone}|${chip.contStart}|${chip.contEnd}`),
             visible: visible(rec),
-            make: () => (phone ? buildDot(rec) : buildChip(rec, { t, lang, use24h, cont: chip })),
+            make: () => (phone ? buildDot(rec) : buildChip(rec, { t, lang, use24h, line: true, cont: chip })),
           };
         });
         c.set.sync(items);

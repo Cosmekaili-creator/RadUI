@@ -104,15 +104,22 @@ export const longDayText = (wallMs, { lang = 'en' } = {}) => fmt(lang, { weekday
 export const dateText = (iso, opts, lang = 'en') => fmt(lang, opts).format(dateMs(iso));
 export const dayOf = (iso) => Number(iso.slice(8, 10));
 
-/** The loud period heading as {main, sub} text. */
-export function periodText(view, range, { lang = 'en' } = {}) {
-  if (view === 'day') return { main: dateText(range.start, { weekday: 'long' }, lang), sub: dateText(range.start, { day: 'numeric', month: 'long', year: 'numeric' }, lang) };
+/**
+ * The loud period heading as {main, sub} text (the year is the quiet part). On a phone the heading is only the month
+ * ("Décembre"): the week strip and the list carry the rest.
+ */
+export function periodText(view, range, { lang = 'en', phone = false } = {}) {
+  if (phone) return { main: dateText(range.date, { month: 'long' }, lang), sub: '' };
+  if (view === 'day') return { main: dateText(range.start, { weekday: 'long', day: 'numeric', month: 'long' }, lang), sub: dateText(range.start, { year: 'numeric' }, lang) };
   if (view === 'month') return { main: dateText(range.date, { month: 'long' }, lang), sub: dateText(range.date, { year: 'numeric' }, lang) };
   const last = range.days[range.days.length - 1];
   const sameMonth = range.start.slice(0, 7) === last.slice(0, 7);
   const main = sameMonth ? `${dayOf(range.start)}–${dayOf(last)} ${dateText(range.start, { month: 'long' }, lang)}` : `${dateText(range.start, { day: 'numeric', month: 'short' }, lang)} – ${dateText(last, { day: 'numeric', month: 'short' }, lang)}`;
   return { main, sub: dateText(last, { year: 'numeric' }, lang) };
 }
+
+/** "UTC+01:00" -> "UTC+1" (the gutter of the grid); half-hour zones keep their minutes ("UTC+05:45"). */
+export const offsetShort = (label) => String(label || '').replace(/^(UTC[+-])0?(\d{1,2}):00$/, '$1$2');
 
 /** "Week of 16 Nov 2026" style label used by the status line. */
 export function periodLabel(view, range, { t, lang = 'en' } = {}) {
@@ -207,9 +214,6 @@ export function accessibleName(rec, { t }) {
 export function detailHashOf(rec) {
   return eventHash(rec.routeKey || '', { cal: rec.calendar, occ: rec.occParam });
 }
-
-/** Query parameters that open the detail panel inside a calendar hash (desktop). */
-export const panelQuery = (rec) => ({ ev: rec.routeKey || '', cal: rec.calendar, occ: rec.occParam });
 
 /** The data attributes every event node carries (SPECS 5, D-R3-4). */
 export function nodeAttrs(rec) {

@@ -178,6 +178,15 @@ export function createAuthStore({ session = null, local = null, key = STORAGE_KE
     /** {signedIn, login, where}: safe to log and to show. */
     describe,
 
+    /**
+     * The credential kept in localStorage ("Stay signed in"), whatever this tab is signed in with: `{login}` or null. The
+     * local data cache follows THIS record (a tab that signed in without "stay" removed it, so no cache may outlive it).
+     */
+    remembered() {
+      const l = read(local);
+      return l ? { login: l.login } : null;
+    },
+
     /** Forget the credential everywhere (both storages and memory). */
     logout() {
       remove(session);

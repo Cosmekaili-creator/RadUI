@@ -9,12 +9,15 @@
 //  - Save is disabled while a request is in flight; a lost answer to a create is retried only with the result's `retry`;
 //  - unsaved input is guarded (app.setDirty) and kept over a language switch (snapshot/restore);
 //  - a conflict opens the shared conflict dialog.
-// Test ids: task-form-screen, task-form, field-summary, field-list, field-due-date, field-due-time, field-tz-due,
+// Hosted in the pane of the tasks list (REDESIGN D7, R3b): a sticky title bar, the fields, and a sticky footer with the error count,
+// Cancel and Save. On a phone the bar is one row of the form: back arrow (Cancel), title and Save (css/tasks.css).
+// Test ids: task-form-screen, task-form, form-errors-count, field-summary, field-list, field-due-date, field-due-time, field-tz-due,
 // field-start-date, field-start-time, field-tz-start, field-priority, field-status, field-percent, field-categories,
 // field-description, task-recurrence, form-errors, form-status, task-save, task-cancel, task-delete, task-form-notfound,
 // task-form-readonly, task-form-nolist.
 
 import { clear, fill, h, restoreForm, snapshotForm } from '../../ui.js';
+import { icon } from '../../widgets/icons.js';
 import { classify, davErrorKey } from '../../store/errors.js';
 import { collectionForParam } from '../../router.js';
 import { buildField, uniqueId } from '../../widgets/fieldkit.js';
@@ -27,7 +30,7 @@ import { createChips, textField } from '../contacts/formfields.js';
 import { openConflictDialog } from '../conflictdialog.js';
 import { LIMITS, fromItem, isEmptyPatch, newTaskValues, priorityOptions, statusOptions, toNewFields, toPatch, validate, withZone } from '../../tasks/formmodel.js';
 import { createTaskActions } from './actions.js';
-import { isolate, readTaskPrefs, resolveDeps, resolveUse24h, taskHash, tasksHash } from './common.js';
+import { isolate, listQuery, readTaskPrefs, resolveDeps, resolveUse24h, taskHash, tasksHash } from './common.js';
 import { createTaskSource } from './source.js';
 
 const OK_STATUS = new Set(['saved', 'created', 'unchanged', 'reloaded', 'discarded', 'copied']);
@@ -59,21 +62,32 @@ export function mount(ctx, deps = {}) {
   let F = null;
   let source = null;
   let titleText = isNew ? t('tasks.form.titleNew') : t('tasks.form.titleEdit', { name: '' });
-  const heading = h('h1', { class: 'page-title', id: 'tf-title', tabindex: '-1' }, titleText);
+  // The pane's title bar (sticky). Once the form is built the bar moves into it.
+  const heading = h('h2', { class: 'pane-head__title', id: 'tf-title', tabindex: '-1' }, titleText);
+  const head = h('div', { class: 'pane-head tform__head' }, heading);
   const body = h('div', { class: 'tform__body' });
-  root.append(heading, body);
+  root.append(head, body);
   ctx.root.append(root);
   const nav = (hash, opts) => app.navigate(hash, opts);
   const params = ctx.params || {};
+  let lq = listQuery(params); // the list's filter, sort and search: the links out of the form keep them; update() renews it
+  const linkRefs = []; // [element, () => hash]: every link out of the form, renewed together when the list's state changes
+  const track = (el, hashOf) => {
+    linkRefs.push([el, hashOf]);
+    return el;
+  };
+  function refreshLinks() {
+    for (const [el, hashOf] of linkRefs) el.setAttribute('href', hashOf());
+  }
 
   function stateBox(testid, title, text, actions = []) {
-    fill(body, h('div', { class: 'state', testid }, h('h2', { class: 'state__title' }, title), text ? h('p', { class: 'muted' }, text) : null, actions.length ? h('div', { class: 'state__actions' }, actions) : null));
+    fill(body, h('div', { class: 'empty', testid }, h('h2', { class: 'empty__title' }, title), text ? h('p', { class: 'empty__text' }, text) : null, actions.length ? h('div', { class: 'empty__actions' }, actions) : null));
   }
   function finish(ok) {
     root.setAttribute('data-state', ok ? 'ready' : 'error');
     endLoad(ok);
   }
-  const backLink = (testid = 'btn-back-tasks') => h('a', { class: 'btn', href: tasksHash({}), testid }, t('tasks.detail.back'));
+  const backLink = (testid = 'btn-back-tasks') => track(h('a', { class: 'btn', href: tasksHash(lq), testid }, t('tasks.detail.back')), () => tasksHash(lq));
 
   async function load() {
     let storeCtx;
@@ -111,7 +125,7 @@ export function mount(ctx, deps = {}) {
         target = found.collection;
         const blocked = !storeCtx.access.canWrite(target) ? 'tasks.form.readonly.text' : found.item.readOnly ? 'tasks.form.readonlyItem' : storeCtx.writes.isReadOnly(found.entry.href) ? 'tasks.form.readonlyItem' : null;
         if (blocked) {
-          stateBox('task-form-readonly', t('tasks.form.readonly.title'), t(blocked), [h('a', { class: 'btn', href: taskHash(found.key, { list: target.href }), testid: 'btn-back-task' }, t('tasks.detail.back'))]);
+          stateBox('task-form-readonly', t('tasks.form.readonly.title'), t(blocked), [track(h('a', { class: 'btn', href: taskHash(found.key, { list: target.href, ...lq }), testid: 'btn-back-task' }, t('tasks.detail.back')), () => taskHash(found.key, { list: target.href, ...lq }))]);
           return finish(true);
         }
       }
@@ -160,6 +174,9 @@ export function mount(ctx, deps = {}) {
 
     const form = h('form', { class: 'form task-form', novalidate: true, testid: 'task-form', 'aria-labelledby': 'tf-title', 'aria-busy': 'false', 'data-mode': isNew ? 'new' : 'edit' });
     const errors = h('div', { class: 'form__errors', role: 'alert', tabindex: '-1', testid: 'form-errors', hidden: true });
+    // the count in the sticky footer: a visual cue while the summary above is out of view (the summary is the alert)
+    const countText = h('span', null);
+    const count = h('p', { class: 'form__count', testid: 'form-errors-count', 'aria-hidden': 'true', hidden: true }, icon('alert', { size: 'sm' }), countText);
     const live = h('p', { class: 'visually-hidden', role: 'status', testid: 'form-status' });
 
     // ------------------------------------------------------------------ fields
@@ -293,6 +310,7 @@ export function mount(ctx, deps = {}) {
       for (const f of fields.values()) f.setError(null);
       errors.hidden = true;
       clear(errors);
+      count.hidden = true;
     }
     const labelOf = (testId) => {
       const map = { 'field-summary': 'summary', 'field-description': 'description', 'field-percent': 'percent', 'field-priority': 'priority', 'field-status': 'status', 'field-due-date': 'due', 'field-due-time': 'dueTime', 'field-tz-due': 'dueZone', 'field-start-date': 'start', 'field-start-time': 'startTime', 'field-tz-start': 'startZone' };
@@ -313,6 +331,8 @@ export function mount(ctx, deps = {}) {
         h('ul', null, items.map((it) => h('li', null, h('button', { type: 'button', class: 'linklike', testid: 'form-error-link', on: { click: () => it.focus() } }, it.text)))),
       );
       errors.hidden = false;
+      countText.textContent = tp('tasks.form.errors', items.length, { n: items.length });
+      count.hidden = false;
       if (items.length) items[0].focus();
     }
     function showFailure(res) {
@@ -323,9 +343,10 @@ export function mount(ctx, deps = {}) {
     }
 
     // ------------------------------------------------------------------ save
-    const save = h('button', { type: 'submit', class: 'btn btn--primary', testid: 'task-save', write: true }, isNew ? t('tasks.form.create') : t('tasks.form.save'));
-    const backHash = isNew ? tasksHash({}) : taskHash(key, { list: target.href });
-    const cancel = h('a', { class: 'btn', href: backHash, testid: 'task-cancel' }, t('tasks.form.cancel'));
+    const save = h('button', { type: 'submit', class: 'btn btn--primary tform__save', testid: 'task-save', write: true }, isNew ? t('tasks.form.create') : t('tasks.form.save'));
+    const backHash = () => (isNew ? tasksHash(lq) : taskHash(key, { list: target.href, ...lq }));
+    // Cancel is a link; on a phone it is the back arrow of the sticky bar (the label stays for assistive technology)
+    const cancel = track(h('a', { class: 'btn btn--secondary tform__cancel', href: backHash(), testid: 'task-cancel' }, icon('arrowleft'), h('span', { class: 'tform__cancel-label' }, t('tasks.form.cancel'))), backHash);
     const fieldsets = h('fieldset', { class: 'form__fields' });
     function refreshSave() {
       save.disabled = state.busy;
@@ -344,12 +365,12 @@ export function mount(ctx, deps = {}) {
     async function handle(res) {
       if (disposed || !res) return;
       if (res.ok && OK_STATUS.has(res.status)) {
-        leaveTo(backHash);
+        leaveTo(backHash());
         return;
       }
       if (res.status === 'conflict' || res.status === 'deleted-elsewhere') {
         const out = await d.openConflictDialog({ conflict: res, t, writes, label: v0.summary || undefined, feedback: app.feedback, win: d.win });
-        if (out && out.ok) leaveTo(out.status === 'discarded' ? tasksHash({}) : backHash);
+        if (out && out.ok) leaveTo(out.status === 'discarded' ? tasksHash(lq) : backHash());
         return;
       }
       if (res.status === 'unknown-result' && isNew && res.retry) {
@@ -414,12 +435,12 @@ export function mount(ctx, deps = {}) {
     // ------------------------------------------------------------------ delete (edit only)
     let del = null;
     if (!isNew) {
-      del = h('button', { type: 'button', class: 'btn btn--danger-quiet', testid: 'task-delete', write: true, 'aria-label': t('tasks.delete.named', { name: isolate(v0.summary || t('tasks.untitled')) }), on: { click: () => void remove() } }, t('tasks.delete'));
+      del = h('button', { type: 'button', class: 'btn btn--quiet btn--danger-text tform__delete', testid: 'task-delete', write: true, 'aria-label': t('tasks.delete.named', { name: isolate(v0.summary || t('tasks.untitled')) }), on: { click: () => void remove() } }, t('tasks.delete'));
     }
     async function remove() {
       const actions = createTaskActions({ app, storeCtx, source, t, deps: { win: d.win, ...d.actionDeps } });
       const out = await actions.remove({ collection: target.href, entry: { href, etag: base.etag }, summary: v0.summary, uid: item ? item.uid : null });
-      if (out.done) leaveTo(tasksHash({}));
+      if (out.done) leaveTo(tasksHash(lq));
     }
 
     fill(
@@ -430,7 +451,7 @@ export function mount(ctx, deps = {}) {
       chips.el,
       fDesc.el,
     );
-    fill(form, errors, live, fieldsets, h('div', { class: 'form__actions' }, del, h('span', { class: 'spacer' }), cancel, save));
+    fill(form, head, errors, live, fieldsets, h('div', { class: 'form__actions pane-foot' }, del, count, cancel, save));
     refreshSave();
 
     return {
@@ -460,6 +481,11 @@ export function mount(ctx, deps = {}) {
       return titleText;
     },
     snapshot: () => (F ? F.snapshot() : ctx.restore || null),
+    /** The list beside the form changed its filter, sort or search (the address was replaced, the form kept): the way out follows it. */
+    update(next) {
+      lq = listQuery((next && next.params) || {});
+      refreshLinks();
+    },
     dispose() {
       disposed = true;
       app.setDirty(false);

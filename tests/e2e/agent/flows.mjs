@@ -59,6 +59,12 @@ async function settled(page, timeout = 30000) {
 const field = (scope, label) => scope.getByLabel(label, { exact: true });
 const link = (page, name) => page.getByRole('link', { name });
 const button = (page, name) => page.getByRole('button', { name });
+const menuitem = (page, name) => page.getByRole('menuitem', { name });
+/** An item of a menu: open the menu button, then pick the item by its name (the menus of the redesign hold what used to be loose buttons). */
+async function viaMenu(page, menuName, itemName) {
+  await button(page, menuName).click();
+  await menuitem(page, itemName).click();
+}
 const names = (l) => new RegExp(String(l).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
 
 scenarios.flows = async (browser) => {
@@ -79,7 +85,7 @@ scenarios.flows = async (browser) => {
     check(true, '1. signed in: the contacts screen is ready (data-state=ready)');
 
     // 2. create a contact with a photo
-    await field(page, D['contacts.book']).selectOption({ label: bookName });
+    await page.getByLabel(new RegExp('^' + String(D['contacts.book']) + ': ')).first().selectOption({ label: bookName }); // a menu-select: its label reads "Address book: <current>"
     await settled(page);
     await button(page, D['contacts.new']).click();
     await page.getByTestId('contact-form').waitFor();
@@ -109,9 +115,9 @@ scenarios.flows = async (browser) => {
     check(/TITLE:Senior operator/.test((await davGet('alice', bookHref)).text), '3. the edit is on the server');
 
     // 4. create a group and add a member
-    await link(page, D['nav.contacts']).click();
+    await page.getByTestId('nav-contacts').click();
     await settled(page);
-    await link(page, D['contacts.groups']).click();
+    await viaMenu(page, D['contacts.menu'], D['contacts.groups']);
     await page.getByTestId('groups-screen').waitFor();
     await settled(page);
     await button(page, D['groups.new']).click();
@@ -128,7 +134,7 @@ scenarios.flows = async (browser) => {
     check(/FN:Operators/.test(grpText) && /ADDRESSBOOKSERVER-MEMBER/.test(grpText), '4. the group exists and has the member');
 
     // 5. resolve a conflict: another writer changes the card while the form is open
-    await link(page, D['nav.contacts']).click();
+    await page.getByTestId('nav-contacts').click();
     await settled(page);
     await link(page, names('Agnes')).first().click();
     await button(page, names('Edit')).click();
@@ -149,9 +155,9 @@ scenarios.flows = async (browser) => {
     check(/TITLE:Chief operator/.test(merged) && /Written by somebody else/.test(merged), '5. overwrite with mine: my title and the other writer\'s note are both on the server');
 
     // 6. import a .vcf
-    await link(page, D['nav.contacts']).click();
+    await page.getByTestId('nav-contacts').click();
     await settled(page);
-    await button(page, D['contacts.import']).click();
+    await viaMenu(page, D['contacts.menu'], D['contacts.import']);
     const card = vcard('3.0', ['FN:Imported Ivy', 'N:Ivy;Imported;;;'], { uid: 'urn:uuid:' + cryptoUuid() });
     await field(page, D['import.field.file']).setInputFiles({ name: 'ivy.vcf', mimeType: 'text/vcard', buffer: Buffer.from(card) });
     const go = page.getByRole('button', { name: /^Import 1 item/ });
@@ -163,30 +169,30 @@ scenarios.flows = async (browser) => {
     check(/FN:Imported Ivy/.test((await davGet('alice', bookHref)).text), '6. the imported contact is on the server');
 
     // 7. export
-    const [dl] = await Promise.all([page.waitForEvent('download'), button(page, D['contacts.export']).click()]);
+    const [dl] = await Promise.all([page.waitForEvent('download'), viaMenu(page, D['contacts.menu'], D['contacts.export'])]);
     check(dl.suggestedFilename().endsWith('.vcf'), '7. the address book downloads as a .vcf', dl.suggestedFilename());
 
     // 8. create a calendar
-    await link(page, D['nav.collections']).click();
+    await page.getByTestId('nav-collections').click();
     await page.getByTestId('collections-screen').waitFor();
     await settled(page);
-    await button(page, D['coll.newCalendar']).click();
+    await viaMenu(page, D['coll.new'], D['coll.newCalendar']);
     await field(page, D['coll.field.name']).fill(`Agent calendar ${stamp}`);
     await button(page, D['coll.createCal']).click();
     await page.getByTestId('collections-screen').waitFor();
     await settled(page);
-    check((await page.getByRole('heading', { name: names(`Agent calendar ${stamp}`) }).count()) === 1, '8. the new calendar is listed');
+    check((await page.getByRole('rowheader', { name: names(`Agent calendar ${stamp}`) }).count()) === 1, '8. the new calendar is listed');
 
     // 9. rename it
-    await button(page, new RegExp(`Edit .*Agent calendar ${stamp}`)).click();
+    await viaMenu(page, new RegExp(`Options for .*Agent calendar ${stamp}`), new RegExp(`Edit .*Agent calendar ${stamp}`));
     await field(page, D['coll.field.name']).fill(`Agent calendar ${stamp} renamed`);
     await button(page, D['coll.save']).click();
     await page.getByTestId('collections-screen').waitFor();
     await settled(page);
-    check((await page.getByRole('heading', { name: names(`Agent calendar ${stamp} renamed`) }).count()) === 1, '9. the renamed calendar is listed');
+    check((await page.getByRole('rowheader', { name: names(`Agent calendar ${stamp} renamed`) }).count()) === 1, '9. the renamed calendar is listed');
 
     // 10. delete a collection: the calendar, with its name typed
-    await button(page, new RegExp(`Delete .*Agent calendar ${stamp} renamed`)).click();
+    await viaMenu(page, new RegExp(`Options for .*Agent calendar ${stamp} renamed`), new RegExp(`Delete .*Agent calendar ${stamp} renamed`));
     const del = page.getByRole('dialog');
     await del.waitFor();
     await field(del, D['coll.delete.label']).fill(`Agent calendar ${stamp} renamed`);
@@ -196,12 +202,14 @@ scenarios.flows = async (browser) => {
     // the list is redrawn right after the dialog closes: wait (by what the page shows) until the heading is gone
     let left = -1;
     for (let i = 0; i < 100 && left !== 0; i++) {
-      left = await page.getByRole('heading', { name: names(`Agent calendar ${stamp}`) }).count();
+      left = await page.getByRole('rowheader', { name: names(`Agent calendar ${stamp}`) }).count();
       if (left !== 0) await sleep(100);
     }
     check(left === 0, '10. the calendar is gone from the list', `${left} heading(s) still match; status "${(await page.getByTestId('status-text').allTextContents()).join()}" alert "${(await page.getByTestId('alert-text').allTextContents()).join()}"`);
 
     // 11. sign out
+    // the sign-out button lives in the account menu: open it first (on a phone: the More tab)
+    await page.getByTestId('account-button').click();
     await button(page, D['nav.signOut']).click();
     await field(page, D['login.username']).waitFor();
     check(true, '11. signed out: the login form is back');

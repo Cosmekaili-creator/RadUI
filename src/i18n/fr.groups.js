@@ -53,4 +53,6 @@ export default Object.freeze({
   'groups.err.nameRequired': "Saisissez un nom pour le groupe.",
   'groups.err.nameTooLong': "Utilisez au plus {max} caractères.",
   'groups.err.nameDuplicate': "Un groupe porte déjà ce nom.",
+  'groups.detail': "Groupe",
+  'groups.pick': "Choisissez un groupe pour voir ses membres.",
 });

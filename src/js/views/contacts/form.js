@@ -16,6 +16,7 @@ import { createRepeatable } from '../../widgets/repeatable.js';
 import { createDateField } from '../../widgets/datefield.js';
 import { confirmDialog } from '../../widgets/dialogs.js';
 import { isolate } from '../../widgets/avatar.js';
+import { icon } from '../../widgets/icons.js';
 import { createAnnouncer, debounce } from '../../widgets/timing.js';
 import { ADR_PARTS, FORM_IDS, TYPE_OPTIONS, emptyFields, followFn, isEmptyPatch, newCardPatch, serverLossWarnings, toFormValues, toPatch, validate } from '../../contacts/formmodel.js';
 import { findDuplicates, keyFor, resolveKey } from '../../contacts/index.js';
@@ -52,9 +53,12 @@ export function mount(ctx, deps = {}) {
   const endLoad = app.readiness ? app.readiness.begin() : () => {};
   let disposed = false;
   let F = null; // the built form (after loading)
-  const heading = h('h1', { class: 'page-title', id: 'cf-title', tabindex: '-1' }, isNew ? t('contact.form.titleNew') : t('contact.form.titleEdit'));
+  // The pane's title bar (sticky). Once the form is built the bar moves into it: on a phone the bar, Cancel (the back arrow) and
+  // Save are one sticky row of the form's grid.
+  const heading = h('h2', { class: 'pane-head__title', id: 'cf-title', tabindex: '-1' }, isNew ? t('contact.form.titleNew') : t('contact.form.titleEdit'));
+  const head = h('div', { class: 'pane-head cform__head' }, heading);
   const body = h('div', { class: 'cform__body' });
-  root.append(heading, body);
+  root.append(head, body);
   ctx.root.append(root);
   let titleText = isNew ? t('contact.form.titleNew') : t('contact.form.titleEdit');
 
@@ -62,7 +66,7 @@ export function mount(ctx, deps = {}) {
   const params = ctx.params || {};
 
   function stateBox(testid, title, text, actions = []) {
-    fill(body, h('div', { class: 'state', testid }, h('h2', { class: 'state__title' }, title), text ? h('p', { class: 'muted' }, text) : null, actions.length ? h('div', { class: 'state__actions' }, actions) : null));
+    fill(body, h('div', { class: 'empty', testid }, h('h2', { class: 'empty__title' }, title), text ? h('p', { class: 'empty__text' }, text) : null, actions.length ? h('div', { class: 'empty__actions' }, actions) : null));
   }
   function finish(ok) {
     root.setAttribute('data-state', ok ? 'ready' : 'error');
@@ -88,6 +92,8 @@ export function mount(ctx, deps = {}) {
         return finish(true);
       }
       data = createBookData({ storeCtx, session: app.session, book: pick.book, yieldFn: d.yieldFn });
+      await data.store.ready;
+      if (disposed) return;
       if (!data.store.loaded) {
         const res = await data.store.sync({ reason: 'load' });
         if (disposed) return;
@@ -155,6 +161,9 @@ export function mount(ctx, deps = {}) {
 
     const form = h('form', { class: 'form contact-form', novalidate: true, testid: 'contact-form', 'aria-labelledby': 'cf-title', 'aria-busy': 'false', 'data-mode': isNew ? 'new' : 'edit', 'data-version': baseFields.version });
     const errors = h('div', { class: 'form__errors', role: 'alert', tabindex: '-1', testid: 'form-errors', hidden: true });
+    // the count in the sticky footer: a visual cue while the summary above is out of view (the summary is the alert)
+    const countText = h('span', null);
+    const count = h('p', { class: 'form__count', testid: 'form-errors-count', 'aria-hidden': 'true', hidden: true }, icon('alert', { size: 'sm' }), countText);
     const live = h('p', { class: 'visually-hidden', role: 'status', testid: 'form-status' });
     const say = createAnnouncer({ apply: (x) => (live.textContent = x), ms: 800, timers: d.timers });
 
@@ -204,13 +213,13 @@ export function mount(ctx, deps = {}) {
       return f;
     };
     const tf = (testid, label, value, extra = {}) => reg(testid, textField({ testid, label, value, ...extra }));
-    const fFn = tf('field-fn', t('contact.field.fn'), v0.fn, { hint: t('contact.field.fnHint'), attrs: { maxlength: '1000' } });
+    const fFn = tf('field-fn', t('contact.field.fn'), v0.fn, { hint: t('contact.field.fnHint'), attrs: { maxlength: '1000' }, className: 'form__wide' });
     const fGiven = tf('field-given', t('contact.field.given'), v0.given);
     const fFamily = tf('field-family', t('contact.field.family'), v0.family);
     const fPrefix = tf('field-prefix', t('contact.field.prefix'), v0.prefix);
     const fAdditional = tf('field-additional', t('contact.field.additional'), v0.additional);
     const fSuffix = tf('field-suffix', t('contact.field.suffix'), v0.suffix);
-    const moreName = h('details', { class: 'more', testid: 'name-more', open: Boolean(v0.prefix || v0.additional || v0.suffix) }, h('summary', { testid: 'name-more-toggle' }, t('contact.field.moreName')), h('div', { class: 'form__grid' }, fPrefix.el, fAdditional.el, fSuffix.el));
+    const moreName = h('details', { class: 'more form__wide', testid: 'name-more', open: Boolean(v0.prefix || v0.additional || v0.suffix) }, h('summary', { testid: 'name-more-toggle' }, t('contact.field.moreName')), h('div', { class: 'form__grid' }, fPrefix.el, fAdditional.el, fSuffix.el));
     const nickHint = v0.nicknameMore > 0 ? t('contact.field.nicknameMore', { n: v0.nicknameMore }) : t('contact.field.nicknameHint');
     const fNick = tf('field-nickname', t('contact.field.nickname'), v0.nickname, { hint: nickHint });
     const fOrg = tf('field-org', t('contact.field.org'), v0.org);
@@ -408,6 +417,7 @@ export function mount(ctx, deps = {}) {
       for (const r of Object.values(reps)) r.clearErrors();
       errors.hidden = true;
       clear(errors);
+      count.hidden = true;
     }
     const labelOfError = (e) => {
       const m = /^field-(phone|email|address|url)-/.exec(e.testId);
@@ -449,6 +459,8 @@ export function mount(ctx, deps = {}) {
         h('ul', null, items.map((it) => h('li', null, h('button', { type: 'button', class: 'linklike', testid: 'form-error-link', on: { click: () => it.focus() } }, it.text)))),
       );
       errors.hidden = false;
+      countText.textContent = tp('contact.form.fix', items.length, { n: items.length });
+      count.hidden = false;
       if (items.length) items[0].focus();
     }
     function showFailure(res, extra = []) {
@@ -459,8 +471,9 @@ export function mount(ctx, deps = {}) {
     }
 
     // ------------------------------------------------------------------ save
-    const save = h('button', { type: 'submit', class: 'btn btn--primary', testid: 'contact-save', write: true }, isNew ? t('contact.form.create') : t('contact.form.save'));
-    const cancel = h('a', { class: 'btn', href: isNew ? listHash(cleanQuery(linkQuery)) : contactHash(params.key, cleanQuery(linkQuery)), testid: 'contact-cancel' }, t('contact.form.cancel'));
+    const save = h('button', { type: 'submit', class: 'btn btn--primary cform__save', testid: 'contact-save', write: true }, isNew ? t('contact.form.create') : t('contact.form.save'));
+    // Cancel is a link; on a phone it is the back arrow of the sticky bar (the label stays for assistive technology)
+    const cancel = h('a', { class: 'btn btn--secondary cform__cancel', href: isNew ? listHash(cleanQuery(linkQuery)) : contactHash(params.key, cleanQuery(linkQuery)), testid: 'contact-cancel' }, icon('arrowleft'), h('span', { class: 'cform__cancel-label' }, t('contact.form.cancel')));
     const fieldsets = h('fieldset', { class: 'form__fields' });
     function refreshSave() {
       save.disabled = state.busy || state.photoBusy;
@@ -623,11 +636,8 @@ export function mount(ctx, deps = {}) {
     const dateBlock = h('div', { class: 'form__grid' }, bdayBox, annBox);
     fill(
       fieldsets,
-      photo.el,
-      h('div', { class: 'form__grid' }, fGiven.el, fFamily.el),
-      fFn.el,
-      moreName,
-      h('div', { class: 'form__grid' }, fNick.el, fOrg.el, fDept.el, fTitle.el),
+      h('div', { class: 'fsec fsec--id' }, photo.el, h('div', { class: 'form__grid fsec__names' }, fGiven.el, fFamily.el, fOrg.el, fTitle.el, fFn.el, moreName)),
+      h('div', { class: 'form__grid' }, fNick.el, fDept.el),
       hint,
       ...KINDS.map((x) => reps[x.k].el),
       dateBlock,
@@ -635,7 +645,7 @@ export function mount(ctx, deps = {}) {
       fNote.el,
       h('p', { class: 'meta-line' }, t('contact.form.versionKept', { version: baseFields.version })),
     );
-    fill(form, errors, live, fieldsets, h('div', { class: 'form__actions' }, cancel, save));
+    fill(form, head, errors, live, fieldsets, h('div', { class: 'form__actions pane-foot' }, count, cancel, save));
     refreshSave();
 
     return {

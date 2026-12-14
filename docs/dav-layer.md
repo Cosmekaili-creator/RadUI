@@ -79,7 +79,7 @@ description})` (`null` removes). Colour is `#RRGGBB[AA]` (`http://apple.com/ns/i
 
 ## `client.js`
 
-`createClient(transport, {multigetChunk})` returns:
+`createClient(transport, {multigetFirst, multigetSecond, multigetChunk, multigetParallel, reportLimit})` (defaults 100, 250, 500, 1, 6) returns:
 
 | Method | Result |
 |---|---|
@@ -89,7 +89,7 @@ description})` (`null` removes). Colour is `#RRGGBB[AA]` (`http://apple.com/ns/i
 | `getCollection(href)` | one descriptor (Depth 0); `notfound`/`forbidden` pass through |
 | `listItemEtags(href)` | `[{href, etag}]` (PROPFIND Depth 1, no data) |
 | `calendarQuery(href, {comp, start, end})`, `addressbookQuery(href)` | `[{href, etag, text}]` |
-| `calendarMultiget(href, hrefs)`, `addressbookMultiget(href, hrefs)` | `{items, missing}`; hrefs must be items of that collection; chunked |
+| `calendarMultiget(href, hrefs)`, `addressbookMultiget(href, hrefs)` | `{items, missing}`; hrefs must be items of that collection; chunked (first chunk 100, second 250, then 500); an optional `{onChunk({items, missing, done, total})}` is called per chunk; REPORTs go through a per-client limiter (6) |
 | `syncCollection(href, token)` | `{token, changed: [{href, etag}], removed: [href]}` |
 | `getItem(href)` | `{href, etag, text, contentType}` |
 | `getCollectionText(href, {maxBytes})` | `{href, etag, text, contentType, kind: 'calendar'\|'addressbook'\|'empty'}`: GET of a whole collection (export); LF text |

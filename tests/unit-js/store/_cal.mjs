@@ -10,7 +10,7 @@ import { createStores } from '../../../src/js/store/itemstore.js';
 import { createReporter } from '../../../src/js/store/report.js';
 import { createScheduler } from '../../../src/js/store/scheduler.js';
 import { createWrites } from '../../../src/js/store/writes.js';
-import { FakeApi, FakeServer, createClock, fakeDoc, fakeStorage, fakeTarget, lf, model } from './_helpers.mjs';
+import { FakeApi, FakeServer, createClock, fakeDoc, fakeStorage, fakeTarget, lf, model, serveMultiget } from './_helpers.mjs';
 
 export { ConflictError, DavError, lf, model };
 
@@ -86,16 +86,14 @@ export class CalServer extends FakeServer {
       const removed = token ? s.tombstones.filter((t) => t.href.startsWith(href) && t.v > from).map((t) => t.href) : [];
       return { token: `tok:${s.v}`, changed, removed };
     };
-    c.calendarMultiget = async (href, hrefs) => {
-      s._hit('MULTIGET', href);
-      const items = [];
-      const missing = [];
-      for (const h of hrefs) {
-        const it = s.items.get(h);
-        if (it) items.push({ href: h, etag: it.etag, text: it.text });
-        else missing.push(h);
-      }
-      return { items, missing };
+    c.calendarMultiget = async (href, hrefs, opts) => serveMultiget(s, href, hrefs, opts);
+    // calendar-query by component (time ranges are not modelled: a range returns every item of the component)
+    c.calendarQuery = async (href, { comp = 'VEVENT' } = {}) => {
+      s._hit('QUERY', href);
+      if (s.queryDelay) await s.queryDelay();
+      return inColl(href)
+        .filter(([, it]) => it.text.includes(`BEGIN:${comp}`))
+        .map(([h, it]) => ({ href: h, etag: it.etag, text: it.text }));
     };
     c.getCollection = async (href) => {
       s._hit('PROPFIND0', href);
@@ -157,7 +155,7 @@ let uuidSeq = 0;
  * Session + stores of every calendar + the real write path over a CalServer.
  * opts: items {href: text}, transform, load (sync the stores), levels override.
  */
-export async function makeCalEnv({ items = {}, transform = null, load = true } = {}) {
+export async function makeCalEnv({ items = {}, transform = null, load = true, persist = null, scan = null, isOnline = () => true } = {}) {
   const clock = createClock();
   const server = new CalServer();
   if (transform) server.transform = transform;
@@ -176,9 +174,10 @@ export async function makeCalEnv({ items = {}, transform = null, load = true } =
   const api = new FakeApi();
   const access = createAccess({ api, client: server.client, session, discover });
   await access.refetch({ reason: 'test' });
-  const stores = createStores({ client: server.client, session, now: clock.now, reporter });
+  const stores = createStores({ client: server.client, session, now: clock.now, reporter, ...(persist ? { persist } : {}), ...(scan ? { scan } : {}) });
   for (const href of ALL) stores.open({ href, kind: 'calendar' });
-  const scheduler = createScheduler({ session, doc: fakeDoc(), win: fakeTarget(), now: clock.now });
+  const win = fakeTarget();
+  const scheduler = createScheduler({ session, doc: fakeDoc(), win, now: clock.now, isOnline });
   const writes = createWrites({
     client: server.client,
     api,
@@ -195,7 +194,7 @@ export async function makeCalEnv({ items = {}, transform = null, load = true } =
     isDisposed: () => session.disposed,
   });
   if (load) for (const href of ALL) await stores.get(href).sync({ reason: 'load' });
-  return { clock, server, session, activity, feedback, reporter, gate, access, stores, scheduler, writes, api };
+  return { clock, server, session, activity, feedback, reporter, gate, access, stores, scheduler, writes, api, win };
 }
 
 export const baseOf = (env, href) => {

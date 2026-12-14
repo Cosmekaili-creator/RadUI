@@ -135,13 +135,20 @@ def cmd_check(store: Store, cfg: config_mod.Config, args) -> int:
         for p in exc.problems:
             print("  - " + p)
         return EX_FAIL
+    if res.guards == "missing":
+        print("FAIL")
+        print("  - the installed rights plugin has no request guards (MOVE "
+              "of a collection and re-creation over orphan grants would not "
+              "be refused): install the current radui_rights.py")
+        return EX_FAIL
     if not res.users_checked and not cfg.allow_unchecked_users:
         print("FAIL")
         print("  - " + USERS_UNCHECKED_MESSAGE)
         return EX_FAIL
-    print("OK radicale %s, %d probes, users %s" % (
+    print("OK radicale %s, %d probes, users %s%s" % (
         res.radicale_version, res.probes,
-        "compared" if res.users_checked else "parsed only"))
+        "compared" if res.users_checked else "parsed only",
+        ", guards %s" % res.guards if res.guards else ""))
     return EX_OK
 
 

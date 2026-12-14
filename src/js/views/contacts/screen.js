@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// The contacts screen (`#/contacts`, `#/contacts/<key>`): list pane + detail pane over one address book.
+// The contacts screen (`#/contacts`, `#/contacts/<key>`, and the hosted form routes `#/contacts/new`, `#/contacts/<key>/edit`):
+// the split template. A page header (title, count, page menu, New contact), a toolbar (group and book menus, search) and ONE
+// bordered surface with the list pane (420 px, 340 below 1280) and the detail pane beside it. The contact form is a hosted
+// child (REDESIGN D7, js/screens.js `host`): it mounts into the detail pane through views/childslot.js while the list stays.
 // mount(ctx) answers at once with a controller; the data loads behind it and the screen root carries
 // data-state="loading|ready|error" (the shell's global readiness is held open meanwhile). Background syncs only
-// set aria-busy on `contact-list` and data-sync on the screen root.
+// set aria-busy on `contact-list` and data-sync on the screen root. data-view = list | detail | form picks what a phone shows.
 //
 // Every write goes through the store's write path (ctx.app.getStore().writes). Nothing here keeps an Item.
 
-import { h, clear } from '../../ui.js';
+import { h, clear, openDialog } from '../../ui.js';
 import { domCallbacks } from '../../store/scheduler.js';
 import { classify, davErrorKey } from '../../store/errors.js';
+import { shownFreshness } from '../../store/viewstate.js';
 import { LETTERS, WINDOW_SIZE, buildList, azIndex, resolveKey, windowRows } from '../../contacts/index.js';
 import { addMemberPatch, affectedGroups, groupsOf, memberKeys } from '../../contacts/groups.js';
 import { canDisplayPhoto } from '../../contacts/photo.js';
@@ -19,7 +23,9 @@ import { isolate } from '../../widgets/avatar.js';
 import { bookParams, createBookData, isReadOnlyBook, pickBook } from './bookdata.js';
 import { cleanQuery, contactHash, editHash, fmtNumber, listHash, makeKeyer, nameOf, resolveDeps } from './common.js';
 import { createListPane } from './list.js';
-import { createDetailPane } from './detail.js';
+import { createDetailPane, cardText } from './detail.js';
+import { createHead } from './head.js';
+import { createChildSlot } from '../childslot.js';
 
 const NEW_HASH = '#/contacts/new';
 
@@ -30,7 +36,7 @@ export function mount(ctx, deps = {}) {
   const app = ctx.app;
   let { t, tp } = ctx;
   const lang = app.lang || 'en';
-  const rootEl = h('div', { class: 'split', testid: 'contacts-screen', 'data-state': 'loading', 'data-sync': 'idle', 'data-view': 'list' });
+  const rootEl = h('div', { class: 'cs', testid: 'contacts-screen', 'data-state': 'loading', 'data-sync': 'idle', 'data-load': 'loading', 'data-fresh': 'fresh', 'data-view': 'list' });
   const endLoad = app.readiness ? app.readiness.begin() : () => {};
   let disposed = false;
   let current = ctx;
@@ -84,6 +90,7 @@ export function mount(ctx, deps = {}) {
   function detailModel() {
     const linkQuery = bookQuery();
     const backQuery = cleanQuery({ ...linkQuery, q: S.q.trim() ? S.q : '', group: S.group });
+    if (!S.key && S.status === 'loading') return { status: 'loading', linkQuery, backQuery }; // the skeleton of a card stands where the first contact will open
     if (!S.key) return { status: S.status === 'ready' && S.data && S.data.contacts.length > 0 ? 'none' : 'blank', linkQuery, backQuery };
     if (S.status !== 'ready' || !S.data) return { status: S.status === 'loading' ? 'loading' : 'notfound', linkQuery, backQuery };
     const summary = selectedSummary();
@@ -138,7 +145,8 @@ export function mount(ctx, deps = {}) {
       pushSearch(value);
     },
     onGroup(key) {
-      nav(listHash(cleanQuery({ ab: params().ab, q: S.q, group: key })), { replace: true });
+      const query = cleanQuery({ ab: params().ab, q: S.q, group: key });
+      nav(slot.active ? hereHash(query) : listHash(query), { replace: true });
     },
     onNew() {
       if (readOnly()) {
@@ -156,7 +164,8 @@ export function mount(ctx, deps = {}) {
         focusLetter(letter);
         return;
       }
-      nav(listHash(cleanQuery({ ab: params().ab, q: S.q, group: S.group, from: letter })), { replace: true });
+      const query = cleanQuery({ ab: params().ab, q: S.q, group: S.group, from: letter });
+      nav(slot.active ? hereHash(query) : listHash(query), { replace: true });
     },
     onMore(nextSize) {
       S.size = nextSize;
@@ -181,11 +190,19 @@ export function mount(ctx, deps = {}) {
     return s ? `?${s}` : '';
   };
 
+  /** The address of the route on display with another query: the search text and the group never close the form. */
+  function hereHash(query) {
+    const name = current.route && current.route.name;
+    if (name === 'contact-new') return NEW_HASH + hashQuery(query);
+    if (name === 'contact-edit' && S.key) return editHash(S.key, cleanQuery(query));
+    return S.key ? contactHash(S.key, query) : listHash(query);
+  }
+
   const pushSearch = debounce(
     (value) => {
       if (disposed) return;
       const query = cleanQuery({ ab: params().ab, q: value.trim() ? value : '', group: S.group });
-      nav(S.key ? contactHash(S.key, query) : listHash(query), { replace: true });
+      nav(hereHash(query), { replace: true });
     },
     d.debounceMs,
     d.timers,
@@ -288,41 +305,85 @@ export function mount(ctx, deps = {}) {
     await S.storeCtx.writes.putGroupMembers({ collection: S.pick.book.href, href: group.href, delta: patch.patch.membersDelta, base: e ? { text: e.text, etag: e.etag } : undefined });
   }
 
+  /** Copy the contact as plain text; without clipboard access (or when it refuses) a dialog shows the text selected. */
+  async function copyCard() {
+    const m = detailModel();
+    if (m.status !== 'ready' || !m.fields) return;
+    const text = cardText(m, t);
+    const clip = d.win && d.win.navigator && d.win.navigator.clipboard;
+    try {
+      if (clip && typeof clip.writeText === 'function') {
+        await clip.writeText(text);
+        say('status', t('contacts.copied'));
+        return;
+      }
+    } catch {
+      /* refused: the dialog below */
+    }
+    const area = h('textarea', { class: 'input', rows: '8', readonly: true, testid: 'copy-card-text', 'aria-label': t('contacts.copy.field'), 'data-autofocus': true });
+    area.value = text;
+    openDialog({
+      testid: 'dialog-copy-card',
+      title: t('contacts.copy.title'),
+      description: t('contacts.copy.text'),
+      body: [area],
+      focus: area,
+      win: d.win,
+      actions: [{ testid: 'dialog-ok', label: t('dialog.ok'), kind: 'primary', cancel: true }],
+    });
+    if (area.select) area.select();
+  }
+
   function stripDialog() {
     if (params().dialog) nav(S.key ? contactHash(S.key, cleanQuery({ ab: params().ab })) : listHash(cleanQuery({ ab: params().ab })), { replace: true });
   }
 
   // ------------------------------------------------------------------ rendering
 
-  const listPane = createListPane({
-    t,
-    tp,
-    lang,
-    ops,
-    deps: { timers: d.timers },
-  });
+  const head = createHead({ t, tp, lang, ops, deps: { timers: d.timers, doc: d.doc } });
+  const listPane = createListPane({ t, lang, ops });
+  const slotEl = h('div', { class: 'cslot', testid: 'contact-form-pane' });
   const detailPane = createDetailPane({
     t,
     tp,
     lang,
-    ops: { onEdit: () => nav(editHash(S.key, cleanQuery(bookQuery()))), onDelete: () => deleteContact(), onExport: () => exportContact(), onAddToGroup: () => addToGroup() },
+    ops: { onEdit: () => nav(editHash(S.key, cleanQuery(bookQuery()))), onDelete: () => deleteContact(), onExport: () => exportContact(), onAddToGroup: () => addToGroup(), onCopy: () => copyCard() },
     deps: { now: d.now },
+    slot: slotEl,
   });
-  rootEl.append(listPane.el, detailPane.el);
+  /** The context of the hosted child: the host's own, with the child's route (its params name the card) and what it restores. */
+  const childCtx = (c, restore = null) => ({ ...current, child: undefined, route: c.route, params: c.route.params || {}, restore });
+  const slot = createChildSlot({
+    el: slotEl,
+    onChange: (active) => detailPane.setHidden(active),
+  });
+  const splitEl = h('div', { class: 'split' }, listPane.el, detailPane.el);
+  rootEl.append(head.header.el, head.toolbar.el, head.note, splitEl);
   ctx.root.append(rootEl);
-  if (ctx.restore && typeof ctx.restore.q === 'string') listPane.search.value = ctx.restore.q;
+  if (ctx.restore && typeof ctx.restore.q === 'string') head.search.value = ctx.restore.q;
+  if (ctx.child) slot.show(ctx.child.render, childCtx(ctx.child, ctx.restore && ctx.restore.child ? ctx.restore.child : null));
 
   function renderAll() {
     if (disposed) return;
     const lm = listModel();
+    head.render(lm);
     listPane.render(lm);
     S.typing = false;
     S.forceQ = false;
-    detailPane.render(detailModel());
+    const dm = slot.active ? null : detailModel(); // the form is in the pane: the card behind it is not drawn
+    if (dm) detailPane.render(dm);
     const selected = Boolean(S.key);
-    rootEl.setAttribute('data-view', selected ? 'detail' : 'list');
+    const view = slot.active ? 'form' : selected ? 'detail' : 'list';
+    rootEl.setAttribute('data-view', view);
     rootEl.classList.toggle('has-selection', selected);
+    head.setBack(listHash(cleanQuery({ ...bookQuery(), q: S.q.trim() ? S.q : '', group: S.group })), view === 'detail');
     rootEl.setAttribute('data-state', S.status === 'loading' ? 'loading' : ['ready', 'nobook', 'noaccess'].includes(S.status) ? 'ready' : 'error');
+    // the data layer's load state (empty|loading|partial|ready and fresh|refreshing|stale|offline|error), for later styling
+    const v = S.data && S.data.store ? S.data.store.view : null;
+    rootEl.setAttribute('data-load', v ? v.phase : S.status === 'loading' ? 'loading' : 'ready');
+    const fresh = v ? shownFreshness(v, d.isOnline()) : 'fresh';
+    rootEl.setAttribute('data-fresh', fresh);
+    head.header.setFresh(S.status === 'loading' || fresh === 'refreshing' || (v && v.phase === 'partial') ? 'refreshing' : 'idle');
   }
 
   async function refreshAndRender() {
@@ -374,6 +435,8 @@ export function mount(ctx, deps = {}) {
         if (params().ab) access.setLastBook(pick.book.href);
       }
       const store = S.data.store;
+      await store.ready; // the local copy, when there is one, is in before anyone decides the book is cold
+      if (disposed) return;
       if (!store.loaded || force) {
         const res = await store.sync({ reason: 'load' });
         if (disposed) return;
@@ -411,7 +474,7 @@ export function mount(ctx, deps = {}) {
   async function handleDialog() {
     const dialog = params().dialog;
     if (S.status !== 'ready' || !dialog) return;
-    if (dialog === 'delete' && S.key) await deleteContact();
+    if (dialog === 'delete' && S.key && !slot.active) await deleteContact();
     else if (dialog === 'import') {
       stripDialog();
       await openImport();
@@ -425,8 +488,9 @@ export function mount(ctx, deps = {}) {
   S.loading = load();
 
   return {
-    wide: true,
+    template: 'split',
     get title() {
+      if (slot.active && slot.title) return slot.title;
       const s = selectedSummary();
       return s ? nameOf(s, t) : t('contacts.title');
     },
@@ -434,6 +498,11 @@ export function mount(ctx, deps = {}) {
     async update(next) {
       current = next;
       t = next.t || t;
+      const wasForm = slot.active;
+      if (next.child) {
+        if (slot.active) slot.update(childCtx(next.child));
+        else slot.show(next.child.render, childCtx(next.child));
+      } else if (slot.active) slot.clear();
       readParams();
       // A search text that arrives from the URL (Back, a link, a typed address) and is not what the user last typed
       // replaces the box even while it has the focus; our own debounced push of the typed text does not.
@@ -457,14 +526,29 @@ export function mount(ctx, deps = {}) {
         renderAll();
         end(true);
       }
+      // the form closed (saved, cancelled): the focus was on a control that is gone, so it goes to the contact's name
+      if (wasForm && !slot.active) {
+        const active = d.doc && d.doc.activeElement;
+        // no contact on display (a cancelled new contact): the "New contact" button, else the list
+        const target = rootEl.querySelector('#cd-name') || rootEl.querySelector('[data-testid="btn-new-contact"]') || rootEl.querySelector('[data-testid="contact-list"]');
+        if (target && (!active || active === d.doc.body || !rootEl.contains(active))) {
+          if (target.tabIndex < 0 && !target.hasAttribute('tabindex')) target.setAttribute('tabindex', '-1');
+          target.focus();
+        }
+      }
       await handleDialog();
     },
-    snapshot: () => ({ q: listPane.search.value }),
+    /** Leaving while the form holds unsaved input: the form's own say (the shell asks the user otherwise). */
+    canLeave: (to) => slot.canLeave(to),
+    snapshot: () => ({ q: head.search.value, ...(slot.active ? { child: slot.snapshot() } : {}) }),
     dispose() {
       disposed = true;
       pushSearch.cancel();
+      slot.dispose();
       release();
+      head.dispose();
       listPane.dispose();
+      detailPane.dispose();
       clear(rootEl);
       rootEl.remove();
     },

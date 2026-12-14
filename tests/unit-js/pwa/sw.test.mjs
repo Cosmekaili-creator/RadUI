@@ -4,7 +4,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { APP_FILES, SCOPE, loadWorker, makeCaches, manifestFor, sha256 } from './_sw-harness.mjs';
+import { APP_FILES, SCOPE, SW_SOURCE, loadWorker, makeCaches, manifestFor, sha256 } from './_sw-harness.mjs';
 
 const VERSION = '0123456789abcdef';
 const CACHE = 'radui-shell-' + VERSION;
@@ -318,4 +318,16 @@ test('the worker installs a tree described by tools/build-sw-manifest.py', async
   const w = loadWorker({ manifest });
   await w.lifecycle('install');
   assert.equal(w.caches.store.get('radui-shell-' + manifest.version).size, Object.keys(APP_FILES).length);
+});
+
+test('static: the service worker never touches IndexedDB and never writes a cache outside the install step (DAV data is never stored by it)', () => {
+  const code = SW_SOURCE.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
+  assert.equal(/indexedDB|IDBDatabase|openDatabase/i.test(code), false, 'no IndexedDB in sw.js');
+  const puts = [...code.matchAll(/\.put\(|\.add\(|\.addAll\(/g)].length;
+  assert.equal(puts, 1, 'exactly one cache write (precacheOne, called from install)');
+  const writeAt = code.indexOf('cache.put(');
+  assert.ok(writeAt > 0);
+  assert.equal(code.slice(0, writeAt).match(/function\s+(\w+)/g).pop(), 'function precacheOne', 'the one write is inside precacheOne');
+  assert.ok(code.includes("event.waitUntil(precache())"), 'precache runs from the install handler');
+  assert.equal(/\/api\/|radicale|\bdav\b/i.test(code.replace(/Everything else.*$/gm, '')), false, 'no DAV or API path is named by the worker');
 });

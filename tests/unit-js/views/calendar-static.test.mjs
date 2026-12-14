@@ -14,7 +14,7 @@ import { ENABLED_SLICES } from '../../../src/js/app.js';
 
 const SRC = new URL('../../../src/', import.meta.url).pathname;
 const dir = join(SRC, 'js/views/calendar');
-const OWN = ['actions', 'agenda', 'bdaylink', 'callist', 'common', 'detail', 'detailmodel', 'keyed', 'month', 'nodes', 'screen', 'source', 'toolbar', 'week'];
+const OWN = ['actions', 'agenda', 'bdaylink', 'callist', 'common', 'detail', 'detailmodel', 'keyed', 'minimonth', 'month', 'nodes', 'screen', 'source', 'strip', 'toolbar', 'week'];
 // WP B3b owns form, recurrence, scopedialog, tzpicker and alarms in the same directory: they are not checked here
 const files = readdirSync(dir).filter((f) => f.endsWith('.js') && OWN.includes(f.slice(0, -3)));
 const read = (f) => readFileSync(join(dir, f), 'utf8');
@@ -107,7 +107,7 @@ test('the dictionary part: identical keys and placeholders, every key used, keys
 test('the documented test ids exist in the code', () => {
   const code = all;
   const ids = [
-    'calendar-screen', 'cal-toolbar', 'view-', 'cal-today', 'cal-prev', 'cal-next', 'cal-jump', 'period-heading', 'tz-display', 'cal-search', 'btn-new-event', 'calendar-readonly', 'cal-status',
+    'calendar-screen', 'page-toolbar', 'view-', 'cal-today', 'cal-today-phone', 'search-toggle', 'mini-month', 'mini-month-day', 'mini-month-prev', 'mini-month-next', 'week-strip', 'week-strip-day', 'cal-list-toggle', 'cal-panel-overlay', 'cal-panel-close', 'calendar-add', 'row-menu', 'calendar-edit', 'calendar-export', 'calendar-manage', 'cal-prev', 'cal-next', 'cal-jump', 'period-heading', 'tz-display', 'cal-search', 'btn-new-event', 'calendar-readonly', 'cal-status',
     'calendar-list', 'calendar-toggle', 'calendar-loading', 'callist-count', 'callist-live', 'bday-hide-duplicates', 'btn-toggle-callist', 'link-manage-calendars',
     'month-grid', 'month-cell', 'month-day', 'month-more', 'week-grid', 'day-grid', 'week-day', 'now-marker', 'agenda-list', 'search-results', 'cal-no-match', 'event-chip', 'event-row', 'btn-new-event-at',
     'calendar-empty', 'calendar-noaccess', 'calendar-error', 'btn-retry', 'calendar-offline',

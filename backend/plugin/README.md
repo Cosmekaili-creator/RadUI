@@ -119,6 +119,7 @@ rules.
 | Startup: main file missing, `.lkg` usable | Same | same |
 | Startup: both unusable | The constructor raises, Radicale does not start (fail closed). The message names the installed Radicale version, the tested range and the `check-radicale` procedure | Radicale's startup error |
 | Radicale outside the tested range (3.9.x) | Works as long as the internals below still match; otherwise a failure above | one WARNING |
+| `[sharing] type` other than `none` | **Unsupported**: the request guards check the request path before any sharing mapping, so they cannot protect shared collections. The plugin starts anyway (warn, do not refuse) | one WARNING per process; set `[sharing] type = none` |
 | Radicale internals changed in an incompatible way | The file is treated as unusable (the message says "Radicale internals changed?") | as above |
 | Private temporary directory not writable | Every file is treated as unusable | as above |
 
@@ -145,7 +146,7 @@ state is a deployment prerequisite.
 
 ## Radicale internals this plugin touches
 
-Verified against Radicale 3.9.0. Re-check each one on every Radicale upgrade.
+Verified against Radicale 3.9.0 and 3.9.3 (the two request guards). Re-check each one on every Radicale upgrade.
 
 | Internal | Used for |
 |---|---|
@@ -153,6 +154,8 @@ Verified against Radicale 3.9.0. Re-check each one on every Radicale upgrade.
 | `radicale.rights.from_file.Rights(configuration)` | the stock matcher, built from a private temporary copy of the validated bytes |
 | `from_file.Rights._rights_config` (ordered dict, section name to `user_pattern`, `collection_pattern`, `allowed_groups`, `permission`) | cross-check that Radicale's parser sees the same sections as the plugin's check; the pattern semantics of `authorization` (`.format()`, group substitution) are mirrored in the compile check |
 | `Configuration.copy()` and `Configuration.update({"rights": {"file": path}}, source)` | point a private matcher at the temporary copy (also how `.lkg` is loaded) |
+| `radicale.app.move.ApplicationPartMove._move_collection` (**replaced**) and `radicale.storage.BaseStorage.move_collection` (presence tells that Radicale can move collections) | collection-move guard: `MOVE` of a collection answers 405 (403 for a caller without `D` on the source, for shared access, or on any doubt) because grants are keyed owner/collection. If the storage can move collections but the hook is missing the plugin raises at startup; on a Radicale without collection move (3.9.2) nothing is patched and the log says so |
+| `radicale.app.mkcalendar.ApplicationPartMkcalendar.do_MKCALENDAR`, `radicale.app.mkcol.ApplicationPartMkcol.do_MKCOL`, `radicale.app.put.ApplicationPartPut.do_PUT` (**wrapped**; first parameters must be `self, environ, base_prefix, path, user, user_groups`), `radicale.pathutils.sanitize_path` / `strip_path`, `radicale.httputils.NOT_ALLOWED` / `METHOD_NOT_ALLOWED` | orphan-grant guard (MKCALENDAR, MKCOL and PUT of a whole collection; only for callers that have `w`/`W` on the path according to `authorization`, all others reach the original handler and get its standard answer): 403 while a grant rule (section name `sNNNN-grant-<login>`, as the generator names them) of the active rights covers the path; any error answers 403; a missing method or changed signature stops the startup |
 | `radicale.log.logger` | all log lines |
 | `radicale.VERSION` | the range warning and the startup failure message |
 | `radicale.utils.load_plugin` | loads this module by its `type` name and instantiates `Rights(configuration)`; it runs twice |

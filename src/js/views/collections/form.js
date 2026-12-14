@@ -30,6 +30,7 @@ const lf = (s) => String(s ?? '').replace(/\r\n?/g, '\n');
 export function mount(ctx) {
   let view = buildScreen(ctx);
   return {
+    template: 'manage',
     get title() {
       return view.title;
     },

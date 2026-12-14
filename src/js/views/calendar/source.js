@@ -4,14 +4,17 @@
 // Birthdays virtual calendar built from the address books, and the lookup of one event by route key.
 //
 // The stores hold server text only; this module parses for READING (calendars.parse, cached per ETag).
-// Nothing here writes. A calendar becomes "loaded" when it is first switched on: only then it is fetched and
-// polled. Hidden calendars stay loaded while the screen is open (so showing them again is instant and keeps the
-// nodes); they are released when the screen is disposed.
+// Nothing here writes. A calendar becomes "loaded" when it is first switched on: only then it is polled (and fetched
+// if no earlier screen did). Hidden calendars stay loaded while the screen is open (so showing them again is instant
+// and keeps the nodes). When the screen is disposed the calendars are RELEASED: polling stops, the store and its
+// caches stay resident, so coming back (or opening an event form) costs one delta sync instead of a full download.
 
 import { collectionForParam } from '../../router.js';
 import { summarizeItem, keyFor } from '../../contacts/index.js';
 import { bdayOfCardDate, birthdayOccurrences, yearlyAllDayKeys } from '../../calendar/birthdays.js';
 import { findOccurrence } from '../../calendar/scope.js';
+import { aggregate } from '../../store/viewstate.js';
+import { foldTokens } from '../../widgets/fold.js';
 import { BIRTHDAYS_HREF, FALLBACK_COLOUR, COLOUR_ALLOW, describeOccurrence, sameHref } from './common.js';
 
 const norm = (href) => (String(href).endsWith('/') ? String(href) : `${href}/`);
@@ -39,7 +42,7 @@ export function eventCalendars(access) {
  */
 export function createCalendarSource({ storeCtx, app, t }) {
   const { access, calendars: cals } = storeCtx;
-  const enabledHere = new Set(); // hrefs this screen enabled (released on dispose)
+  const enabledHere = new Map(); // href -> the store this screen acquired (released on dispose)
   const loading = new Set();
   const failed = new Map(); // href -> error kind of the last failed first sync
   const listeners = new Set();
@@ -72,7 +75,7 @@ export function createCalendarSource({ storeCtx, app, t }) {
         canWrite: access.canWrite(c),
         ownerIsMe: Boolean(c.ownerIsMe),
         owner: c.owner || null,
-        loaded: cals.isEnabled(c.href),
+        loaded: enabledHere.has(norm(c.href)),
         loading: loading.has(norm(c.href)),
         failed: failed.get(norm(c.href)) || null,
       }));
@@ -84,6 +87,25 @@ export function createCalendarSource({ storeCtx, app, t }) {
       return m;
     },
     isReadOnly: (href) => href === BIRTHDAYS_HREF || !access.canWrite(href),
+    /** The load state of the calendars this screen switched on, as one view (store/viewstate.js): {phase, freshness, progress, ...}. */
+    view: () => aggregate([...enabledHere.values()].map((st) => st.view)),
+    /** Parse and expand the items of a window ahead of `records()`, in time slices (calendars.warm). Never rejects; resolves to the ms spent inside the slices. */
+    async warm({ from, to }, opts = {}) {
+      try {
+        return (await cals.warm(from, to, opts)) || 0;
+      } catch {
+        /* the render that follows reads (and reports) everything itself */
+        return 0;
+      }
+    },
+    /**
+     * Does a store event change what a window shows? `ev` is a `sync` event of the calendars layer: false only for a chunk whose
+     * items are all events (or tasks) outside [from, to] and removes nothing; every other case is true (cheap scan bounds only).
+     */
+    touchesWindow(ev, { from, to }) {
+      if (!ev || (ev.removed && ev.removed.length) || !ev.upserted) return true;
+      return cals.touchesWindow(ev.collection, ev.upserted, from, to, ev.replaced || []);
+    },
     /** Writable calendars that accept events (targets for new events and moves). */
     writable: () => list().filter((c) => access.canWrite(c)),
     subscribe(fn) {
@@ -91,19 +113,36 @@ export function createCalendarSource({ storeCtx, app, t }) {
       return () => listeners.delete(fn);
     },
 
-    /** Switch a calendar on: enable, fetch it once. Resolves `{ok}`; a failure is remembered on the row. */
+    /**
+     * Switch a calendar on: acquire it (polled while this screen holds it). A complete resident store answers at once
+     * (`{ok: true, cached: true}`; the scheduler's enter-sync brings it up to date in the background); a new or
+     * half-loaded one is synced first. Resolves `{ok}`; a failure is remembered on the row.
+     */
     async load(href) {
       const key = norm(href);
       if (disposed) return { ok: false };
-      if (cals.isEnabled(key)) {
+      if (enabledHere.has(key) && enabledHere.get(key) !== cals.store(key)) enabledHere.delete(key); // forgotten meanwhile (deleted or revoked)
+      if (enabledHere.has(key)) {
         const st = cals.store(key);
-        if (st && st.loaded) return { ok: true };
+        if (st && st.complete) return { ok: true };
+      }
+      // the local copy (when there is one) is read before anyone decides the calendar is cold
+      const known = cals.store(key) || cals.prepare({ href: key, kind: 'calendar' });
+      if (known) await known.ready;
+      if (disposed) return { ok: false };
+      const before = cals.store(key);
+      if (before && before.complete && !enabledHere.has(key)) {
+        const held = cals.acquire({ href: key, kind: 'calendar' });
+        if (held) enabledHere.set(key, held);
+        await cals.ready();
+        emit({ type: 'loaded', collection: key, ok: true });
+        return { ok: true, cached: true };
       }
       loading.add(key);
       failed.delete(key);
       emit({ type: 'loading', collection: key });
-      const store = cals.enable({ href: key, kind: 'calendar' });
-      enabledHere.add(key);
+      const store = enabledHere.has(key) ? cals.store(key) : cals.acquire({ href: key, kind: 'calendar' });
+      if (store) enabledHere.set(key, store);
       let res = { ok: false };
       try {
         await cals.ready();
@@ -117,23 +156,29 @@ export function createCalendarSource({ storeCtx, app, t }) {
       return res;
     },
 
-    /** Occurrence records of the loaded calendars (and Birthdays) for a window: layout.js ready. */
+    /**
+     * Occurrence records of the loaded calendars (and Birthdays) for a window: layout.js ready. The three reads run as one
+     * pass (each item is parsed once). A `search` text lets the store skip the plain items that cannot match it unparsed;
+     * the screen still filters the records exactly (searchOccurrences).
+     */
     records({ from, to, range, tz, use24h, lang, birthdays = null, search = null }) {
-      const res = cals.occurrences(from, to);
-      const entries = cals.entries({ kind: 'event' }).entries;
-      const keyOf = makeKeyOf(entries);
-      const cx = { t, lang, tz, use24h, calendars: source.calendarMap(), keyOf, readOnly: source.isReadOnly };
-      const out = res.occurrences.map((o) => describeOccurrence(o, cx));
-      let hiddenDuplicates = 0;
-      if (birthdays && birthdays.show) {
-        const keys = birthdays.hideDup ? yearlyAllDayKeys(entries.map((e) => e.item)) : null;
-        const all = birthdayOccurrences(source.birthdayContacts(), { from: range.start, to: range.end, hideKeys: null });
-        const kept = keys ? birthdayOccurrences(source.birthdayContacts(), { from: range.start, to: range.end, hideKeys: keys }) : all;
-        hiddenDuplicates = all.length - kept.length;
-        for (const o of kept) out.push(describeOccurrence(o, cx));
-      }
-      out.sort((a, b) => a.sort - b.sort || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
-      return { records: out, truncated: res.truncated, unreadable: res.unreadable, loadingModel: res.loading, hiddenDuplicates };
+      const tokens = search ? foldTokens(String(search)) : null;
+      return cals.read(() => {
+        const res = cals.occurrences(from, to, { tokens });
+        const keyOf = makeKeyOf(cals.keyEntries({ kind: 'event' }));
+        const cx = { t, lang, tz, use24h, calendars: source.calendarMap(), keyOf, readOnly: source.isReadOnly };
+        const out = res.occurrences.map((o) => describeOccurrence(o, cx));
+        let hiddenDuplicates = 0;
+        if (birthdays && birthdays.show) {
+          const keys = birthdays.hideDup ? yearlyAllDayKeys(cals.recurringEvents().map((e) => e.item)) : null;
+          const all = birthdayOccurrences(source.birthdayContacts(), { from: range.start, to: range.end, hideKeys: null });
+          const kept = keys ? birthdayOccurrences(source.birthdayContacts(), { from: range.start, to: range.end, hideKeys: keys }) : all;
+          hiddenDuplicates = all.length - kept.length;
+          for (const o of kept) out.push(describeOccurrence(o, cx));
+        }
+        out.sort((a, b) => a.sort - b.sort || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
+        return { records: out, truncated: res.truncated, unreadable: res.unreadable, loadingModel: res.loading, hiddenDuplicates };
+      });
     },
 
     // ---------------------------------------------------------------- birthdays
@@ -214,11 +259,8 @@ export function createCalendarSource({ storeCtx, app, t }) {
       const res = await source.load(coll.href);
       if (!res.ok && !res.skipped && !cals.store(coll.href)?.size) return { state: 'error', collection: coll, kind: res.kind || 'unknown' };
       await cals.ready();
-      const store = cals.store(coll.href);
-      const entries = store ? store.list() : [];
-      const parsed = entries.map((e) => ({ entry: e, p: cals.parse(e) }));
-      const uidHits = parsed.filter((x) => x.p.ok && x.p.kind === 'event' && x.p.uid === key);
-      let hit = uidHits.length === 1 ? uidHits[0] : parsed.find((x) => leaf(x.entry.href) === key) || null;
+      const found = cals.findByKey(coll.href, key, 'event');
+      const hit = found ? { entry: found.entry, p: found.item } : null;
       if (!hit) return { state: 'notfound', collection: coll };
       const { entry, p } = hit;
       if (!p.ok) return { state: 'unreadable', collection: coll, entry, reason: p.reason || 'parse-error' };
@@ -233,12 +275,12 @@ export function createCalendarSource({ storeCtx, app, t }) {
       return { state: 'ok', collection: coll, entry, item: p, occ, key };
     },
 
-    isLoaded: (href) => cals.isEnabled(href) && Boolean(cals.store(href) && cals.store(href).loaded),
+    isLoaded: (href) => enabledHere.has(norm(href)) && Boolean(cals.store(href) && cals.store(href).complete),
     dispose() {
       disposed = true;
       for (const o of off) o();
       listeners.clear();
-      for (const key of enabledHere) cals.disable(key);
+      for (const [key, store] of enabledHere) cals.release(key, store);
       enabledHere.clear();
       bdayBooks = new Map();
     },
@@ -254,18 +296,22 @@ function safeExpand(item) {
   }
 }
 
-/** href -> route key: the UID when it is unique inside its calendar (and usable in a URL), else the file name. */
+/**
+ * href -> route key: the UID when it is unique inside its calendar (and usable in a URL), else the file name.
+ * `entries` are `{collection, href, uid}` (calendars.keyEntries); `{collection, href, item}` with a parsed Item works too.
+ */
 export function makeKeyOf(entries) {
+  const uidOf = (e) => (e.uid !== undefined ? e.uid : e.item && e.item.uid);
   const counts = new Map();
   for (const e of entries) {
-    const uid = e.item && e.item.uid;
+    const uid = uidOf(e);
     if (uid) counts.set(`${e.collection}|${uid}`, (counts.get(`${e.collection}|${uid}`) || 0) + 1);
   }
   const byHref = new Map(entries.map((e) => [e.href, e]));
   return (href) => {
     const e = byHref.get(href);
     if (!e) return leaf(href);
-    const uid = e.item && e.item.uid;
+    const uid = uidOf(e);
     if (uid && uid.length <= MAX_KEY && !RESERVED_KEYS.has(uid) && counts.get(`${e.collection}|${uid}`) === 1) return uid;
     return leaf(href);
   };

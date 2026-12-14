@@ -1,37 +1,59 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
-/* RadUI settings screen and the Run 3 shell additions (rail-only navigation entries, phone top-bar shortcuts).
-   Design tokens only (tokens.css). Mobile first; targets are at least var(--tap) high. No inline styles. */
+/* RadUI settings screen (redesign R4b): the manage template, a page header and two stacks of cards (.cards2 of app.css), setting
+   rows (.srow: label and help left, the control right), the hero of the account card and the password form.
+   Design tokens only (tokens.css). Mobile first; targets are at least var(--tap) high on touch screens. No inline styles. */
 
-/* ---------- shell additions ---------- */
-/* Users, Settings and Diagnostics are desktop-rail entries; phones keep four tabs (Calendar, Tasks, Contacts,
-   Collections) and reach Users and Settings through the top bar. */
-@media (max-width: 899px) {
-  .nav__item--rail { display: none; }
-}
-.topbar__icon { padding: 0 var(--s3); }
-@media (min-width: 900px) {
-  .topbar__icon { display: none; }
-}
-.topbar__icon[aria-current="page"] { border-color: var(--accent); color: var(--accent-strong); }
+.settings { min-width: 0; }
+.settings .cards2 { margin-top: var(--s2); }
 
-/* ---------- settings screen ---------- */
-.settings { display: grid; gap: var(--s5); }
-.settings__status { color: var(--ink-2); font-size: var(--fs-sm); }
-.settings__section {
-  display: grid; gap: var(--s3); padding: var(--s4);
-  background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-lg);
-}
-.settings__facts { display: grid; grid-template-columns: minmax(0, max-content) minmax(0, 1fr); gap: var(--s1) var(--s4); margin: 0; }
-.settings__facts dt { color: var(--ink-3); font-size: var(--fs-sm); }
-.settings__facts dd { margin: 0; overflow-wrap: anywhere; }
-.settings__note { color: var(--ink-2); font-size: var(--fs-sm); }
-.settings__form { display: grid; gap: var(--s3); max-width: 28rem; }
+/* ---------- the account hero ---------- */
+.settings .me { display: flex; align-items: center; gap: var(--s4); margin-bottom: var(--s3); min-width: 0; }
+.settings .me__avatar { flex: none; }
+.settings .me .avatar { width: 72px; height: 72px; font-size: var(--fs-24); font-weight: 700; }
+.settings .me__text { min-width: 0; display: grid; gap: 2px; }
+.settings .me__name { font-size: var(--fs-20); font-weight: 700; overflow-wrap: anywhere; }
+.settings .me__text .muted { overflow-wrap: anywhere; }
+.settings .card__body > .dl { margin-top: var(--s2); }
+
+/* ---------- setting rows ---------- */
+.settings .srows { padding-top: 4px; padding-bottom: 4px; }
+.settings .srow { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2) var(--s5); min-height: 64px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.settings .srow:last-of-type { border-bottom: 0; }
+.settings .srow__text { flex: 1 1 200px; min-width: 0; display: grid; gap: 2px; }
+.settings .srow__label { font-weight: 600; }
+.settings .srow__help { font-size: var(--fs-13); color: var(--ink-3); overflow-wrap: anywhere; }
+.settings .srow__ctl { flex: none; display: flex; justify-content: flex-end; max-width: 100%; }
+.settings .srow__ctl .btn { max-width: 100%; height: auto; white-space: normal; text-align: center; padding-block: var(--s2); }
+.settings .srow--stack .srow__ctl { flex-basis: 100%; justify-content: flex-start; }
+.settings .srows__note { padding: var(--s3) 0 var(--s1); }
+.settings .srows .muted.small:last-child { padding-top: var(--s1); }
+.settings .ctl-w { width: 240px; max-width: 100%; }
+.settings .zone-btn { justify-content: space-between; font-weight: 500; }
+
+/* ---------- the password form ---------- */
+.settings .form-stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s4); }
+.settings .actions-row { display: flex; align-items: center; gap: var(--s2); margin-top: var(--s1); }
+.settings .field__error { color: var(--danger); font-size: var(--fs-13); }
 .settings__actions { display: flex; flex-wrap: wrap; gap: var(--s2); }
-.settings__radios { display: flex; flex-wrap: wrap; gap: var(--s2) var(--s5); border: 0; margin: 0; padding: 0; }
-.settings__radios legend { font-weight: 650; padding: 0; margin-bottom: var(--s1); }
-.settings .radio { display: inline-flex; align-items: center; gap: var(--s2); min-height: var(--tap); cursor: pointer; }
-.settings .field__error { color: var(--danger); font-size: var(--fs-sm); }
-.settings .secret { font-family: var(--mono); font-size: var(--fs-lg); overflow-wrap: anywhere; padding: var(--s3); background: var(--sunken); border-radius: var(--r-md); }
-
-/* ---------- About ---------- */
 .settings__link { overflow-wrap: anywhere; }
+
+@media (max-width: 899px) {
+  .settings .cards2 { margin-top: 0; }
+  .settings .srow__ctl { flex-basis: 100%; justify-content: flex-start; }
+  .settings .srow__ctl .seg { flex: 1; }
+  .settings .srow__ctl .seg__item { flex: 1; justify-content: center; }
+  .settings .srow__ctl:has(> input.switch) { flex-basis: auto; }
+  .settings .srow:has(> .srow__ctl > input.switch) { flex-wrap: nowrap; }
+  .settings .ctl-w { width: 100%; }
+  .settings .actions-row { flex-direction: column-reverse; align-items: stretch; }
+  .settings .actions-row .grow { display: none; }
+  .settings .actions-row .btn { width: 100%; min-height: var(--h-lg); }
+  .settings .srow .btn { min-height: var(--h-lg); }
+}
+@media (pointer: coarse) {
+  .settings .srow .btn, .settings .ctl-w { min-height: var(--tap); }
+  /* the switch grows to a 52 x 32 target (thumb 24 px) */
+  .settings input.switch[type="checkbox"] { width: 52px; height: 32px; }
+  .settings input.switch[type="checkbox"]::after { top: 3px; left: 4px; width: 22px; height: 22px; }
+  .settings input.switch[type="checkbox"]:checked::after { translate: 19px 0; }
+}

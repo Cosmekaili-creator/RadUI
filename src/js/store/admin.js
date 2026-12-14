@@ -255,6 +255,9 @@ export function createAdminStore({ api, client, access = null, writes = null, re
         return failure(e, { quiet: true });
       }
     },
+    /** Run any API call of the session with the same 429 wait-and-retry as the store's own calls (for the sharing
+     *  dialog's read of an owner's grants, which an owner who is not an administrator makes without the store). */
+    retry: (fn) => retrying(fn),
     /** Enabled accounts (login, displayName, type), for pickers. */
     async directory() {
       try {

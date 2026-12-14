@@ -9,9 +9,12 @@ import { createCalendars } from './calendars.js';
 import { exportCollection, exportItem } from './export.js';
 import { startImport } from './importrun.js';
 import { createStores } from './itemstore.js';
+import { createNoPersist } from './nopersist.js';
 import { createReporter } from './report.js';
 import { createScheduler } from './scheduler.js';
+import { aggregate } from './viewstate.js';
 import { createWrites } from './writes.js';
+import { scanCalendarText } from '../model/scan.js';
 
 /**
  * @param {object} o
@@ -25,13 +28,41 @@ import { createWrites } from './writes.js';
  * @param {object} [o.doc] document (visibility), {object} [o.win] window (focus)
  * @param {Function} [o.isOnline] () => boolean
  * @param {object} [o.model] {openItem, createItem, createGroupItem}; lazily imported when absent
+ * @param {object} [o.persist] the local copy of the data (store/persist.js, already opened); default: none (memory only)
+ * @param {object} [o.accessSnapshot] the access list of an earlier session (`persist.loadAccess()`): shown at once, revalidated in the background
  */
-export function createStoreContext({ session, client, api = null, activity = null, feedback = null, t = null, gate = null, doc = null, win = null, isOnline = () => true, now = Date.now, model = null, random, scheduling = {} } = {}) {
+export function createStoreContext({ session, client, api = null, activity = null, feedback = null, t = null, gate = null, doc = null, win = null, isOnline = () => true, now = Date.now, model = null, random, scheduling = {}, persist = createNoPersist(), accessSnapshot = null } = {}) {
   if (!session) throw new TypeError('createStoreContext needs the session container');
   const reporter = createReporter({ activity, feedback, t });
-  const access = createAccess({ api, client, session });
+  let stores = null;
+  // A store lives as long as the session unless the collection is GONE. "Gone" is decided only after a refetch that ran
+  // without any error (no discovery error, no API error, no `me` error): a backend blip lists fewer collections (shared
+  // ones vanish when the grants call fails), and that must never empty the caches. A collection that is listed as a
+  // problem ('unavailable') still exists, so its store stays too.
+  const reconcile = (res, acc) => {
+    if (!stores || !res.ok || res.error || res.apiError || res.meError) return;
+    const norm = (h) => (h.endsWith('/') ? h : h + '/');
+    const keep = new Set(acc.list().map((c) => norm(c.href)));
+    for (const p of acc.problems()) if (p.reason === 'unavailable' && p.href) keep.add(norm(p.href));
+    for (const s of stores.all()) if (!keep.has(norm(s.href))) stores.drop(s.href);
+    // the local copy follows the same clean refetch: the new list, and nothing kept of collections that are gone
+    if (persist.enabled) {
+      persist.saveAccess(acc.snapshot(now()));
+      persist.keep([...keep]);
+    }
+  };
+  const access = createAccess({ api, client, session, onRefetch: reconcile });
   session.register(access);
-  const stores = createStores({ client, session, now, reporter, onAccessSignal: () => void access.refetch({ reason: 'sync-signal' }) });
+  stores = createStores({ client, session, now, reporter, persist, scan: scanCalendarText, onAccessSignal: () => void access.refetch({ reason: 'sync-signal' }) });
+  session.onDispose(() => persist.close());
+  // The access list of the last session is shown at once; the server confirms it (or corrects it) in the background, and
+  // again when the browser comes back online (nothing is requested while offline).
+  if (accessSnapshot && access.hydrate(accessSnapshot) && isOnline()) void access.refetch({ reason: 'revalidate' });
+  // a revalidation that failed leaves the list stale: it is tried again when the browser comes back online and when the window regains focus
+  if (win) {
+    session.listen(win, 'online', () => void (access.stale && access.refetch({ reason: 'online' })));
+    session.listen(win, 'focus', () => void (access.stale && isOnline() && access.refetch({ reason: 'focus' })));
+  }
   const scheduler = createScheduler({ session, doc, win, now, isOnline, ...scheduling });
   // A wait that ends with the session REJECTS, so a revoke loop waiting on Retry-After stops instead of hanging.
   const sleep = (ms) =>
@@ -55,6 +86,21 @@ export function createStoreContext({ session, client, api = null, activity = nul
     stores,
     scheduler,
     writes,
+    /** The local copy of the data (store/persist.js): `enabled` is false when nothing is stored on this device. */
+    persist,
+    /** The load state of every store held, as one view (store/viewstate.js). */
+    get view() {
+      return aggregate(stores.all().map((s) => s.view));
+    },
+    /**
+     * Delete what this device keeps of the data (Settings): the local copy, then every store held and the access list are
+     * reloaded from the server. The page keeps working in memory; the copy is rebuilt at the next sign-in or reload.
+     */
+    async clearLocalData() {
+      await persist.wipe();
+      for (const s of stores.all()) stores.drop(s.href);
+      return access.refetch({ reason: 'cache-clear' });
+    },
     /** The enabled calendars and task lists (RUN3): enable/disable, occurrences(from, to), entries({kind}). */
     calendars,
     setTranslator: (fn) => reporter.setTranslator(fn),

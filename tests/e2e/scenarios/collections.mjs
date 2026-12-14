@@ -5,9 +5,9 @@
 // grantees, an account without an own space, the deep links ?dialog=delete|import, and a French pass.
 import {
   DICT, api, assertClean, check, cryptoUuid, dav, davGet, davPut, en, fr, go, info, listItems, makeBook, openPage, pageChecks, propName,
-  ready, shot, signIn, sleep, spec, tid, uniq, unfold, vcard,
+  ready, shot, signIn, sleep, spec, tid, uniq, unfold, vcard, act,
 } from '../lib/common.mjs';
-import { enc, waitFeedback } from '../lib/ui.mjs';
+import { collSettled, enc, waitFeedback } from '../lib/ui.mjs';
 import { sessionEndCase } from '../lib/session.mjs';
 
 /** Leave a form by its Cancel link; a changed form asks first and the answer is "Discard". */
@@ -44,15 +44,18 @@ scenarios.list = async (browser) => {
       check(JSON.stringify(rows.map((r) => r.href).sort()) === JSON.stringify(Object.keys(want).filter((h) => !spec.big[h]).sort()), `alice's own collections are listed: ${vp.n}`, rows.map((r) => r.href).join(','));
       for (const r of rows) check(r.level === 'own' && r.kind === want[r.href].kind && Number(r.count) === want[r.href].count, `${r.href}: own, ${want[r.href].kind}, ${want[r.href].count} items: ${vp.n}`, JSON.stringify(r));
       check(rows.find((r) => r.href === '/alice/cal-work/').comps === 'vevent' && rows.find((r) => r.href === '/alice/contacts/').comps === 'vcard', `data-components says what a collection holds: ${vp.n}`);
+      // the grantees are read after the rows are drawn: wait for the pending text to give way
+      await page.waitForFunction((href) => { const r = document.querySelector(`[data-testid="collection-row"][data-href="${href}"] [data-testid="shared-with"]`); return r && r.getAttribute('data-state') !== 'pending'; }, '/alice/contacts40/', { timeout: 20000 });
       const shared = await rowOf(page, '/alice/contacts40/').getByTestId('shared-with').textContent();
       check(/bob/.test(shared) && /read and write|read\/write|Read/i.test(shared), `"Shared with" names the grantee and the level for a shared own collection: ${vp.n}`, shared);
       check((await rowOf(page, '/alice/cal-work/').getByTestId('shared-with').textContent()).trim().length > 0, `a collection that is not shared says it is private: ${vp.n}`);
       await shot(page, `collections-list-${vp.n}-light-en`);
       await pageChecks(page, watch, `collections list ${vp.n}`);
       // technical details are folded away
-      const tech = rowOf(page, '/alice/contacts/').getByTestId('collection-tech');
-      await tech.locator('summary').click();
-      check((await tech.getByTestId('collection-href').textContent()) === '/alice/contacts/', `the technical details show the address: ${vp.n}`);
+      await act(rowOf(page, '/alice/contacts/'), 'collection-tech');
+      await tid(page, 'dialog-collection-tech').waitFor();
+      check((await tid(page, 'collection-href').textContent()) === '/alice/contacts/', `the technical details show the address: ${vp.n}`);
+      await tid(page, 'dialog-close').click();
       await assertClean(page, watch, `collections list scenario ${vp.n}`);
     } finally {
       await ctx.close();
@@ -66,7 +69,7 @@ scenarios['create-calendar'] = async (browser) => {
   try {
     await signIn(page, 'alice', '#/collections');
     await page.waitForSelector('[data-testid="collections-screen"][data-state="ready"]');
-    await tid(page, 'btn-new-calendar').click();
+    await act(page, 'btn-new-calendar');
     await page.getByTestId('calendar-form').waitFor();
     check(await page.evaluate(() => document.activeElement.dataset.testid) === 'field-coll-name', 'the create form focuses the name field');
     check(await tid(page, 'private-notice').isVisible(), 'the form says the new collection is private until shared');
@@ -104,7 +107,7 @@ scenarios['create-calendar'] = async (browser) => {
     // a good one: the slug follows the name; colour from the swatches; both component kinds
     const slug = uniq('plan');
     await leaveForm(page);
-    await tid(page, 'btn-new-calendar').click();
+    await act(page, 'btn-new-calendar');
     await page.getByTestId('calendar-form').waitFor();
     await tid(page, 'field-coll-name').fill('Plan: Q1 / Quarterly Review');
     await tid(page, 'collection-advanced').locator('summary').click();
@@ -125,7 +128,7 @@ scenarios['create-calendar'] = async (browser) => {
     check((await tid(page, 'status-text').textContent()).includes('private'), 'a persistent status says it is private until shared', await tid(page, 'status-text').textContent());
     await shot(page, 'collections-after-create-desktop-light-en');
     // the race: somebody else creates the name between opening the form and pressing Save
-    await tid(page, 'btn-new-calendar').click();
+    await act(page, 'btn-new-calendar');
     await page.getByTestId('calendar-form').waitFor();
     const race = uniq('race');
     await tid(page, 'field-coll-name').fill('Race ' + race);
@@ -147,7 +150,7 @@ scenarios['create-addressbook'] = async (browser) => {
   try {
     await signIn(page, 'alice', '#/collections');
     await page.waitForSelector('[data-testid="collections-screen"][data-state="ready"]');
-    await tid(page, 'btn-new-addressbook').click();
+    await act(page, 'btn-new-addressbook');
     await page.getByTestId('addressbook-form').waitFor();
     check((await tid(page, 'field-color').count()) === 0 && (await tid(page, 'field-components').count()) === 0, 'the address book form has no colour and no component choice');
     await shot(page, 'collection-form-addressbook-new-desktop-light-en');
@@ -292,7 +295,8 @@ scenarios.delete = async (browser) => {
     check((await api('alice', 'PUT', 'grants', { owner: 'alice', collection: f.name, grantee: 'bob', level: 'read' })).status === 200, 'setup: the book is shared with bob (read)');
     await signIn(page, 'alice', '#/collections');
     await page.waitForSelector('[data-testid="collections-screen"][data-state="ready"]');
-    await rowOf(page, f.href).getByTestId('btn-delete-collection').click();
+    await collSettled(page);
+    await act(rowOf(page, f.href), 'btn-delete-collection');
     const dlg = tid(page, 'dialog-delete-collection');
     await dlg.waitFor();
     await page.waitForFunction(() => document.querySelector('[data-testid="delete-count"]')?.dataset.count !== '', null, { timeout: 15000 });
@@ -320,7 +324,8 @@ scenarios.delete = async (browser) => {
     await dlg.waitFor({ state: 'detached' });
     check((await dav('alice', 'PROPFIND', f.href, null, { Depth: '0' })).status === 207, 'Esc cancels: the collection is still there');
     // a concurrent change: the dialog read the collection ETag when it opened; another client adds a card
-    await rowOf(page, f.href).getByTestId('btn-delete-collection').click();
+    await collSettled(page);
+    await act(rowOf(page, f.href), 'btn-delete-collection');
     await dlg.waitFor();
     await page.waitForFunction(() => document.querySelector('[data-testid="delete-count"]')?.dataset.count !== '', null, { timeout: 15000 });
     check((await davPut('alice', `${f.href}late.vcf`, person('urn:uuid:' + cryptoUuid(), 'Late Arrival', 'Arrival', 'Late'))).status === 201, 'another client adds a card while the dialog is open');
@@ -350,7 +355,8 @@ scenarios['delete-grants-left'] = async (browser) => {
     await signIn(page, 'alice', '#/collections');
     await page.waitForSelector('[data-testid="collections-screen"][data-state="ready"]');
     await page.route('**/api/grants', (route) => (route.request().method() === 'PUT' ? route.fulfill({ status: 500, contentType: 'application/json', body: '{"error":"boom"}' }) : route.continue()));
-    await rowOf(page, f.href).getByTestId('btn-delete-collection').click();
+    await collSettled(page);
+    await act(rowOf(page, f.href), 'btn-delete-collection');
     await tid(page, 'dialog-delete-collection').waitFor();
     await page.waitForFunction(() => document.querySelector('[data-testid="delete-count"]')?.dataset.count !== '', null, { timeout: 15000 });
     await tid(page, 'field-confirm-name').fill(f.label);
@@ -384,7 +390,7 @@ scenarios['read-only'] = async (browser) => {
     check((await rw.getAttribute('data-level')) === 'readwrite' && (await rw.getByTestId('btn-import').count()) === 1 && (await rw.getByTestId('btn-edit-collection').count()) === 0 && (await rw.getByTestId('btn-delete-collection').count()) === 0, 'a read-write grantee sees Open, Import and Export, but neither Edit nor Delete');
     const cal = rowOf(page, '/alice/cal-work/');
     check((await cal.getByTestId('btn-import').count()) === 1 && (await cal.getByTestId('btn-open-collection').count()) === 0 && (await cal.getByTestId('btn-export').count()) === 1, 'a calendar offers Import and Export (no Open: only address books have one)');
-    check((await tid(page, 'collection-list-shared').isVisible()) && (await tid(page, 'btn-new-calendar').count()) === 1, 'the list has a "Shared with you" section; agent-1 has its own space, so it can create');
+    check((await tid(page, 'collection-list-shared').isVisible()) && (await tid(page, 'btn-new-collection').count()) === 1, 'the list has a "Shared with you" section; agent-1 has its own space, so it can create');
     await shot(page, 'collections-list-grantee-desktop-light-en');
     await pageChecks(page, watch, 'collections list as grantee');
     // deep links: delete is refused for a grantee, import is refused for a read-only one, unknown hrefs are not found
@@ -432,7 +438,7 @@ scenarios['no-own-space'] = async (browser) => {
   try {
     await signIn(page, 'carol', '#/collections');
     await page.waitForSelector('[data-testid="collections-screen"][data-state="ready"]');
-    check(await tid(page, 'own-space-disabled').isVisible() && (await tid(page, 'collections-empty').count()) === 1 && await tid(page, 'btn-new-calendar').isHidden(), 'an account without an own space: an explanation, the empty state and no create button');
+    check(await tid(page, 'own-space-disabled').isVisible() && (await tid(page, 'collections-empty').count()) === 1 && (await tid(page, 'btn-new-collection').isHidden()), 'an account without an own space: an explanation, the empty state and no create button');
     for (const hash of ['#/collections/new-calendar', '#/collections/new-addressbook']) {
       await go(page, hash);
       await page.getByTestId('collection-denied').waitFor();
@@ -453,10 +459,10 @@ scenarios.french = async (browser) => {
     await signIn(page, 'alice', '#/collections');
     await page.waitForSelector('[data-testid="collections-screen"][data-state="ready"]');
     await page.waitForFunction(() => [...document.querySelectorAll('[data-testid="collection-count"]')].every((e) => e.getAttribute('aria-busy') === 'false'), null, { timeout: 30000 });
-    check((await tid(page, 'btn-new-calendar').textContent()).trim() === fr['coll.newCalendar'], 'the collections screen is in French');
+    check((await tid(page, 'btn-new-collection').textContent()).trim() === fr['coll.new'], 'the collections screen is in French');
     await shot(page, 'collections-list-phone-dark-fr');
     await pageChecks(page, watch, 'collections list fr');
-    await tid(page, 'btn-new-calendar').click();
+    await act(page, 'btn-new-calendar');
     await page.getByTestId('calendar-form').waitFor();
     await tid(page, 'collection-save').click();
     await tid(page, 'form-errors').waitFor({ state: 'visible' });
@@ -464,7 +470,8 @@ scenarios.french = async (browser) => {
     await shot(page, 'collection-form-calendar-errors-phone-dark-fr');
     await pageChecks(page, watch, 'calendar form errors fr');
     await go(page, '#/collections');
-    await rowOf(page, f.href).getByTestId('btn-delete-collection').click();
+    await collSettled(page);
+    await act(rowOf(page, f.href), 'btn-delete-collection');
     await tid(page, 'dialog-delete-collection').waitFor();
     await page.waitForFunction(() => document.querySelector('[data-testid="delete-count"]')?.dataset.count !== '', null, { timeout: 15000 });
     await shot(page, 'collection-delete-dialog-phone-dark-fr');
@@ -489,7 +496,8 @@ const deleteCase = (way) => (browser) => sessionEndCase(browser, {
   open: async (page, f) => {
     await go(page, '#/collections');
     await page.waitForSelector('[data-testid="collections-screen"][data-state="ready"]');
-    await rowOf(page, f.href).getByTestId('btn-delete-collection').click();
+    await collSettled(page);
+    await act(rowOf(page, f.href), 'btn-delete-collection');
     await tid(page, 'dialog-delete-collection').waitFor();
     await page.waitForFunction(() => document.querySelector('[data-testid="delete-count"]')?.dataset.count !== '', null, { timeout: 15000 });
     await tid(page, 'field-confirm-name').fill(f.label);

@@ -19,6 +19,13 @@ function open(fx, { isAdmin = true, collection = COLLECTION } = {}) {
   const p = openShareDialog({ t, tp, app: fx.app, admin, isAdmin, collection });
   return p;
 }
+/** The retry waits are real (zero-second) timers: let them and the promises behind them run. */
+const waitTimers = async () => {
+  for (let i = 0; i < 5; i++) {
+    await new Promise((r) => setTimeout(r, 5));
+    await flush(20);
+  }
+};
 const row = (login) => tidAll('share-row').find((r) => r.getAttribute('data-login') === login);
 const selOf = (login) => row(login).querySelector('[data-testid="share-select"]');
 const resultOf = (login) => row(login).querySelector('[data-testid="share-result"]');
@@ -158,6 +165,35 @@ test('Esc closes the dialog without applying; a failed read says so and offers n
   await flush(12);
   assert.match(tid('share-status').textContent, /could not be read/);
   assert.equal(tid('share-status').getAttribute('role'), 'alert');
+  assert.equal(tid('share-apply').disabled, true);
+  tid('share-cancel').click();
+  await p;
+});
+
+test('a rate-limited read of the grants is waited out and retried; a failed directory says so instead of an empty picker', async () => {
+  let n = 0;
+  let fx = fixture({ grants: [grant('alice', 'work', 'bob', 'read')], fail: { grants: () => (++n <= 2 ? apiError('ratelimited', { status: 429, retryAfter: 0 }) : null) } });
+  let p = open(fx);
+  await waitTimers();
+  assert.ok(n >= 3, 'two 429 answers, then the read');
+  assert.deepEqual(tidAll('share-row').map((r) => r.getAttribute('data-login')), ['bob'], 'the dialog loaded after the retries');
+  assert.doesNotMatch(tid('share-status').textContent, /could not be read/);
+  tid('share-cancel').click();
+  await p;
+  // a 429 that keeps coming is reported (the third answer is final)
+  fx = fixture({ fail: { grants: apiError('ratelimited', { status: 429, retryAfter: 0 }) } });
+  p = open(fx);
+  await waitTimers();
+  assert.match(tid('share-status').textContent, /could not be read/);
+  tid('share-cancel').click();
+  await p;
+  // the directory of the picker fails: an alert, no empty picker, nothing to apply
+  fx = fixture({ fail: { directory: apiError('network', {}) } });
+  p = open(fx);
+  await flush(20);
+  assert.match(tid('share-status').textContent, /could not be read/);
+  assert.equal(tid('share-status').getAttribute('role'), 'alert');
+  assert.equal(tid('share-add').hidden, true, 'no picker is offered');
   assert.equal(tid('share-apply').disabled, true);
   tid('share-cancel').click();
   await p;

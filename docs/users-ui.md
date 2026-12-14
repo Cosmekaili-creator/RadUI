@@ -12,10 +12,10 @@ One controller, `screen.js` `mount(ctx)`, serves the four routes of the `users` 
 
 | File | Route | What |
 |---|---|---|
-| `accounts.js` | `#/users` | table of accounts, `users-status` ("6 accounts · 2 disabled"), counts of own collections read afterwards |
+| `accounts.js` | `#/users` | table of accounts (account, type, role, status, created, password changed, own collections, `row-menu`: `account-menu-open`, `account-menu-reset`, `account-menu-delete`), `users-search` (client side, `users-nomatch`), `users-status` ("6 accounts · 2 disabled") as the page header's sub-line, counts of own collections read afterwards; a locked item (yourself, last administrator) is a disabled button that says why |
 | `form.js` | `#/users/new` | create form; a generated password goes to the one-time dialog BEFORE navigating away |
 | `account.js` | `#/users/:login` (`?dialog=reset-password\|delete`) | details and switches, reset, delete, own collections (Share), grants, add access, effective access |
-| `matrix.js` | `#/users/permissions` (`?dialog=change&account=&href=&level=`, `?dialog=share&href=`) | collections x enabled non-admin accounts, at most 12 columns, `matrix-filter` |
+| `matrix.js` | `#/users/permissions` (`?dialog=change&account=&href=&level=`, `?dialog=share&href=`) | collections x enabled non-admin accounts, at most 12 columns, `matrix-filter`; cells tinted by level; a changed cell becomes THE one pending change (`is-pending` outline, `changebar` with a sentence, `changebar-apply` opens the preview dialog, `changebar-discard` puts the cell back; a second change replaces the first; the page asks before leaving while one is pending) |
 | `dialogs.js` | | password once, change preview, reset, delete, own-space-off and admin confirmations |
 | `model.js`, `parts.js`, `adminstore.js` | | pure helpers, shared widgets, the session-cached admin store |
 
@@ -24,6 +24,8 @@ waits for a 429 `Retry-After` through the session timers). The shell does not pr
 
 ## Rules the screens follow
 
+* All four screens use the `manage` page template: page header (sub-line, `search-toggle` on phones, primary `btn-new-account`), then the Accounts / Permissions tabs toolbar.
+* A permission cell never writes by itself: nothing is sent until the confirm button of the preview dialog.
 * Every grant change is a dry run first (`previewGrant`), then ONE real call from the dialog's confirm button.
 * Lock-outs (yourself, the last administrator) disable the button with `aria-disabled` and show `acct-guard`; the
   service refuses them too. Your own password is changed in Settings (`btn-own-settings`).

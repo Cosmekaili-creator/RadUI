@@ -24,10 +24,11 @@ export function renderComingSoon({ root, t, route }) {
   root.append(
     h(
       'section',
-      { class: 'notfound comingsoon', testid: 'comingsoon-screen', 'aria-labelledby': 'comingsoon-title' },
-      h('h1', { class: 'page-title', id: 'comingsoon-title', tabindex: '-1' }, t('comingsoon.title')),
-      h('p', null, t('comingsoon.text', { name })),
-      h('a', { class: 'btn', href: LANDING_HASH, testid: 'comingsoon-home' }, t('comingsoon.home')),
+      { class: 'empty comingsoon', testid: 'comingsoon-screen', 'aria-labelledby': 'comingsoon-title' },
+      h('img', { class: 'empty__art', src: 'icons/radui.svg', alt: '', width: 96, height: 96 }),
+      h('h1', { class: 'empty__title', id: 'comingsoon-title', tabindex: '-1' }, t('comingsoon.title')),
+      h('p', { class: 'empty__text' }, t('comingsoon.text', { name })),
+      h('div', { class: 'empty__actions' }, h('a', { class: 'btn btn--primary', href: LANDING_HASH, testid: 'comingsoon-home' }, t('comingsoon.home'))),
     ),
   );
   return { title: t('comingsoon.title') };

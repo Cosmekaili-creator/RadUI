@@ -327,6 +327,7 @@ test('move: a named dialog lists the OTHER writable calendars; Move copies the e
 test('export downloads the stored text as one .ics file', async () => {
   const s = await withPanel('lunch@example.org');
   fire(one(s.main, 'btn-export-event'), 'click');
+  await flush(40); // the actions module is imported on first use
   assert.equal(s.downloads.length, 1);
   assert.match(s.downloads[0].filename, /^lunch-\d{4}-\d{2}-\d{2}\.ics$/);
   assert.match(s.downloads[0].text, /UID:lunch@example\.org/);

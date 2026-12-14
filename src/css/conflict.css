@@ -4,15 +4,9 @@
 
 .dialog.dialog--conflict {
   width: min(640px, calc(100vw - 2 * var(--s2)));
-  max-height: calc(100vh - 2 * var(--s2));
-  max-height: calc(100dvh - 2 * var(--s2));
-  overflow-y: auto;
-  overscroll-behavior: contain;
 }
-.dialog--conflict .dialog__body { padding: var(--s4); gap: var(--s3); }
-.dialog--conflict .dialog__body > * { min-width: 0; }
-/* the shared dialog footer is empty here: the buttons live in .conflict__actions inside the same body */
-.dialog--conflict .dialog__body > .dialog__actions:empty { display: none; }
+.dialog--conflict .dialog__body { gap: var(--s3); padding-bottom: 0; }
+/* the shared dialog footer is not drawn here: the buttons live in .conflict__actions inside the body */
 
 .conflict__content { display: grid; gap: var(--s3); }
 .conflict__content > * { min-width: 0; }
@@ -60,14 +54,16 @@
 .conflict__status[hidden], .conflict__alert[hidden] { display: none; }
 
 /* ---------- buttons: stacked and full width on phones (the primary one first) ---------- */
-.conflict__actions { flex-direction: column; flex-wrap: nowrap; align-items: stretch; padding-top: var(--s2); }
+/* the footer stays in view while the differences scroll (it sits in the body, so it sticks to the bottom of the sheet) */
+.conflict__actions { position: sticky; bottom: 0; z-index: 1; margin-inline: calc(-1 * var(--s4)); background: var(--raised); flex-direction: column; flex-wrap: nowrap; align-items: stretch; padding-top: var(--s2); }
 .conflict__btn { width: 100%; white-space: normal; text-align: center; padding-block: var(--s2); }
 .btn--danger-quiet { color: var(--danger); border-color: var(--danger); background: var(--surface); }
 .btn--danger-quiet:hover { background: var(--danger-soft); }
 .btn--danger-quiet:disabled { color: var(--ink-3); border-color: var(--control); }
 
+@media (min-width: 900px) { .conflict__actions { margin-inline: calc(-1 * var(--s6)); } }
 @media (min-width: 560px) {
-  .dialog--conflict .dialog__body { padding: var(--s5); gap: var(--s4); }
+  .dialog--conflict .dialog__body { gap: var(--s4); }
   .conflict__diff th, .conflict__diff td { padding: var(--s2); }
   .conflict__actions { flex-direction: row; flex-wrap: wrap; justify-content: flex-end; align-items: center; }
   .conflict__btn { width: auto; flex: 1 1 auto; }

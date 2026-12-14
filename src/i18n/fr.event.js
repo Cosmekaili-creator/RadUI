@@ -38,6 +38,12 @@ export default Object.freeze({
   // field labels
   'event.f.title': 'Titre',
   'event.f.calendar': 'Calendrier',
+  'event.allday.off': 'Non',
+  'event.allday.on': 'Oui',
+  'event.when.to': 'à',
+  'event.zone.line': 'Fuseau horaire : {zone} ({offset}).',
+  'event.zone.change': 'Changer de fuseau',
+  'event.more': 'Plus d’options',
   'event.f.when': 'Quand',
   'event.f.allday': 'Toute la journée',
   'event.f.start-date': 'Date de début',

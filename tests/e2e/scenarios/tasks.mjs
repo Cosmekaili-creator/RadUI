@@ -92,6 +92,16 @@ const rowUids = (page) => page.$$eval(ROW, (ns) => ns.map((n) => n.dataset.uid))
 const rootUids = (page) => page.$$eval(ROW, (ns) => ns.filter((n) => n.dataset.depth === '0').map((n) => n.dataset.uid));
 const statusOf = (page) => tid(page, 'tasks-status').textContent().then((s) => s.trim().replace(/\s+/g, ' '));
 const toggleOf = (page, frag) => page.locator(`[data-testid="tasklist-toggle"][data-href*="${frag}"]`);
+const isOn = async (page, frag) => (await toggleOf(page, frag).getAttribute('aria-checked')) === 'true';
+/** The lists menu (R3b): open it, press the item of one list (the menu stays open), close it with Escape. */
+async function setList(page, frag, on) {
+  await tid(page, 'tasklist-bar').click();
+  await toggleOf(page, frag).waitFor({ state: 'visible' });
+  if ((await isOn(page, frag)) !== on) await toggleOf(page, frag).click();
+  await page.keyboard.press('Escape');
+}
+/** The detail pane's own nodes (the rows of the list carry the same test ids). */
+const inDetail = (page, id) => tid(page, 'task-detail').getByTestId(id);
 const noWrites = (log, mark = 0) => log.slice(mark).filter((l) => /^(PUT|DELETE|POST|PROPPATCH|MKCALENDAR|MKCOL|MOVE|COPY) /.test(l));
 const fillDate = async (page, which, iso) => { const el = tid(page, `field-${which}-date-input`); await el.fill(iso); await el.press('Tab'); };
 const fillTime = async (page, which, hhmm) => { const el = tid(page, `field-${which}-time-input`); await el.fill(hhmm); await el.press('Tab'); };
@@ -159,7 +169,8 @@ scenarios.list = async (browser) => {
     for (const [f, uids] of [['overdue', [U.overdue]], ['today', [U.today]], ['done', [U.done]], ['all', 10]]) {
       await tid(page, `task-filter-${f}`).click();
       await page.waitForFunction((x) => location.hash.includes(`filter=${x}`), f);
-      await page.waitForFunction((n) => document.querySelectorAll('[data-testid="task-row"]').length === n, Array.isArray(uids) ? uids.length : uids, { timeout: 10000 });
+      // wait for the rows THEMSELVES (the previous filter may show as many rows as this one: a count alone returns at once)
+      await page.waitForFunction(([n, want]) => { const rows = [...document.querySelectorAll('[data-testid="task-row"]')]; return want ? rows.length === want.length && rows.every((r, i) => r.dataset.uid === want[i]) : rows.length === n; }, [Array.isArray(uids) ? uids.length : uids, Array.isArray(uids) ? uids : null], { timeout: 10000 });
       const got = await rowUids(page);
       check(Array.isArray(uids) ? JSON.stringify(got) === JSON.stringify(uids) : got.length === uids, `filter "${f}" (a link, the URL is the state)`, got.join(','));
     }
@@ -178,14 +189,17 @@ scenarios.list = async (browser) => {
     // list toggles
     await go(page, tasksHash());
     await tasksReady(page);
-    check((await tid(page, 'tasklist-toggle').count()) === 2 && (await toggleOf(page, 'e2e-chores').isChecked()), 'one toggle per task list, both on');
-    await toggleOf(page, 'e2e-chores').uncheck();
+    await tid(page, 'tasklist-bar').click();
+    await toggleOf(page, 'e2e-chores').waitFor({ state: 'visible' });
+    check((await tid(page, 'tasklist-toggle').count()) === 2 && (await isOn(page, 'e2e-chores')) && (await isOn(page, 'e2e-tasks')), 'one menu item per task list (aria-checked), both on');
+    await page.keyboard.press('Escape');
+    await setList(page, 'e2e-chores', false);
     await page.waitForFunction((uid) => !document.querySelector(`[data-testid="task-row"][data-uid="${uid}"]`), U.recycling);
     check(/^8 open · 1 overdue · 1 task list/.test(await statusOf(page)), 'switching a list off removes its tasks and the status line follows', await statusOf(page));
     await page.reload();
     await tasksReady(page);
-    check(!(await toggleOf(page, 'e2e-chores').isChecked()) && (await rowOf(page, U.recycling).count()) === 0, 'the choice of lists is remembered after a reload (per login)');
-    await toggleOf(page, 'e2e-chores').check();
+    check(!(await isOn(page, 'e2e-chores')) && (await rowOf(page, U.recycling).count()) === 0, 'the choice of lists is remembered after a reload (per login)');
+    await setList(page, 'e2e-chores', true);
     await page.waitForSelector(`${ROW}[data-uid="${U.recycling}"]`);
     // reload keeps filter and sort
     await go(page, tasksHash('filter=done&sort=priority'));
@@ -206,7 +220,7 @@ scenarios.list = async (browser) => {
     check((await tid(page, 'task-children').locator('a').count()) === 2, 'the parent lists its two sub-tasks as links');
     await go(page, taskHash(U.repeat, LIST));
     await tid(page, 'task-detail').waitFor({ timeout: 20000 });
-    check((await tid(page, 'task-recurrence').textContent()).trim().length > 5 && await tid(page, 'task-complete').isDisabled(), 'the repeating task shows its rule as a sentence and its complete button is disabled in the detail too', await tid(page, 'task-recurrence').textContent());
+    check((await tid(page, 'task-recurrence').textContent()).trim().length > 5 && await inDetail(page, 'task-complete').isDisabled(), 'the repeating task shows its rule as a sentence and its complete button is disabled in the detail too', await tid(page, 'task-recurrence').textContent());
     await pageChecks(page, watch, 'task detail desktop');
     await assertClean(page, watch, 'tasks list');
   } finally {

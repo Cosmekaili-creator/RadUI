@@ -46,7 +46,8 @@ Golden examples: `tests/golden/rights/`.
 * A grant needs two existing accounts, `owner != grantee`, a supported
   collection name and level `read` or `readwrite` (`none` removes it). A grant
   to an admin is refused: admins already have full access. A grant needs an
-  enabled grantee to have any effect; a disabled owner does not matter
+  enabled grantee to have any effect (a disabled grantee's grant stays in the
+  rights file with empty letters); a disabled owner does not matter
   (disabling freezes the owner's credentials, it is not a data takedown), so
   the grantee keeps access until the owner or an admin revokes the grant.
 * `ownSpace = false` means no own space at all: the account may use its
@@ -103,8 +104,8 @@ for each enabled admin A (sorted):
 for each enabled non-admin L (sorted):
   user ^L$  collection ^L$              RW
   user ^L$  collection ^L/[^/]+$        rwDO   only with ownSpace
-for each grant (sorted by grantee, owner, collection; grantee enabled and not admin, owner any state):
-  user ^G$  collection ^O/C$            r | rwl
+for each grant (sorted by grantee, owner, collection; owner any state):
+  user ^G$  collection ^O/C$            r | rwl   (empty letters if G is disabled or an admin)
 [zzz-deny]         user .*   collection .*                    (empty)
 ```
 
@@ -153,8 +154,11 @@ rendering of what ConfigParser reads from it. Only atomic rename may write it.
    `^L/[^/]+$` in a non-admin's block.
 4. A grant targets `^O/C$` with `O != G`, so it cannot overlap the grantee's own
    `^G/[^/]+$` rule; two grants for the same pair of path and grantee cannot exist
-   (unique key). Admin grantees get no grant rules, so an admin's `RWrwDO` is
-   never contradicted by a narrower rule.
+   (unique key). A grant whose grantee is disabled or an admin is still written,
+   with EMPTY letters (admin rules match first, a disabled login has none): it
+   changes no access, but the plugin's orphan-grant guard keys on these
+   sections, so re-enabling or demoting the grantee later cannot re-attach
+   access to a collection re-created at that path.
 5. Anything that matches nothing falls through to `[zzz-deny]` (empty letters),
    which makes the default "no access".
 

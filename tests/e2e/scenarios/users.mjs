@@ -70,8 +70,11 @@ async function asUser(browser, user, hash, opts = {}) {
   return o;
 }
 
-/** Try to sign in with a wrong or revoked password; the login form stays with an error. */
-async function loginFails(browser, user, password, label) {
+/** Try to sign in with a wrong or revoked password; the login form stays with an error.
+ *  `afterCache`: the password was just changed, Radicale may still accept the old one from its login cache
+ *  (e2e: spec.authCacheS seconds), so wait that out first. */
+async function loginFails(browser, user, password, label, { afterCache = false } = {}) {
+  if (afterCache) await sleep((spec.authCacheS + 1) * 1000);
   const { ctx, page } = await openPage(browser);
   try {
     await page.goto(UI);
@@ -98,8 +101,10 @@ scenarios.list = async (browser) => {
         await tid(page, 'nav-users').click();
         await page.waitForFunction(() => location.hash === '#/users');
       } else {
-        check(await tid(page, 'topbar-users').isVisible(), 'phone: the Users shortcut is in the top bar for an administrator');
-        await go(page, '#/users');
+        await tid(page, 'nav-more').click();
+        check(await tid(page, 'nav-users').isVisible(), 'phone: Users is in the More sheet for an administrator');
+        await tid(page, 'nav-users').click();
+        await page.waitForFunction(() => location.hash === '#/users');
       }
       await usersReady(page);
       await page.waitForFunction(() => [...document.querySelectorAll('[data-testid="own-count"]')].every((e) => e.getAttribute('aria-busy') === 'false'), null, { timeout: 30000 });
@@ -194,7 +199,7 @@ scenarios['non-admin'] = async (browser) => {
       try {
         await signIn(page, user, '#/collections');
         const label = `${user === 'carol' ? 'carol' : 'the bot'}, ${vp.n}`;
-        check(await tid(page, vp.n === 'desktop' ? 'nav-users' : 'topbar-users').isHidden(), `the Users entry is not offered: ${label}`);
+        check(await tid(page, 'nav-users').isHidden(), `the Users entry is not offered: ${label}`);
         await go(page, '#/users');
         await page.waitForSelector('[data-testid="access-required"]');
         check(await tid(page, 'access-required').getAttribute('role') === 'alert', `#/users shows access-required (role=alert): ${label}`);
@@ -240,7 +245,7 @@ scenarios['reset-password'] = async (browser) => {
   } finally {
     await ctx.close();
   }
-  await loginFails(browser, S.bot, spec.users[`${S.bot}-old`], 'the old password');
+  await loginFails(browser, S.bot, spec.users[`${S.bot}-old`], 'the old password', { afterCache: true });
   const o = await asUser(browser, S.bot, '#/collections');
   check(true, 'the bot signs in with the new password');
   await o.ctx.close();
@@ -257,7 +262,7 @@ scenarios['disable-enable'] = async (browser) => {
     check((await accountsJson(S.bot)).json.disabled === true, 'disable: the service shows the account disabled');
     check((await tid(page, 'btn-toggle-disabled').textContent()).trim() === en['users.enable'], 'the button now offers Enable');
     await shot(page, 'users-account-disabled-desktop-light-en');
-    await loginFails(browser, S.bot, S.botPw, 'a disabled account');
+    await loginFails(browser, S.bot, S.botPw, 'a disabled account', { afterCache: true });
     await tid(page, 'btn-toggle-disabled').click();
     await page.waitForFunction(() => document.querySelector('[data-testid="acct-status"] [data-testid="chip-status"]')?.dataset.status === 'active', null, { timeout: 20000 });
     check((await accountsJson(S.bot)).json.disabled === false, 'enable: the service shows the account active again');
@@ -315,16 +320,22 @@ scenarios.matrix = async (browser) => {
     // cancel: nothing changes, the cell goes back
     const cell = page.locator(sel(S.bot, 'alice', 'personal'));
     await cell.selectOption('readwrite');
+    check(await tid(page, 'changebar').isVisible() && (await tid(page, 'dialog-change-access').count()) === 0 && !hasGrant(await grantsOf('alice'), 'alice', 'personal', S.bot), 'a changed cell is only pending: the change bar shows, no dialog yet, nothing written');
+    await tid(page, 'changebar-apply').click();
     await tid(page, 'dialog-change-access').waitFor();
     await page.waitForFunction(() => ((document.querySelector('[data-testid="access-preview"]') || {}).textContent || '').length > 10 && !document.querySelector('[data-testid="access-preview"]').dataset.state, null, { timeout: 15000 });
     check(strip(await tid(page, 'access-preview').textContent()).includes(S.bot), 'the preview names the account and the collection before anything is written');
     check(!hasGrant(await grantsOf('alice'), 'alice', 'personal', S.bot), 'the dry run wrote nothing');
     await tid(page, 'access-cancel').click();
     await tid(page, 'dialog-change-access').waitFor({ state: 'detached' });
-    check((await cell.inputValue()) === 'none' && !hasGrant(await grantsOf('alice'), 'alice', 'personal', S.bot), 'Cancel: the cell goes back and no grant exists');
+    check(await tid(page, 'changebar').isVisible(), 'cancelling the dialog keeps the change pending');
+    await tid(page, 'changebar-discard').click();
+    check(await tid(page, 'changebar').isHidden() && (await cell.inputValue()) === 'none' && !hasGrant(await grantsOf('alice'), 'alice', 'personal', S.bot), 'Cancel: the cell goes back and no grant exists');
     // apply read on alice/cal-work
     const c2 = page.locator(sel(S.bot, 'alice', 'cal-work'));
     await c2.selectOption('read');
+    await shotViewport(page, 'users-matrix-pending-desktop-light-en');
+    await tid(page, 'changebar-apply').click();
     await tid(page, 'dialog-change-access').waitFor();
     await tid(page, 'access-confirm').waitFor();
     await shotViewport(page, 'users-matrix-preview-desktop-light-en');
@@ -377,6 +388,7 @@ scenarios.matrix = async (browser) => {
     // revoke from the matrix
     await openUsers(page, '#/users/permissions');
     await page.locator(sel(S.bot, 'alice', 'cal-work')).selectOption('none');
+    await tid(page, 'changebar-apply').click();
     await tid(page, 'dialog-change-access').waitFor();
     await tid(page, 'access-confirm').click();
     await tid(page, 'dialog-change-access').waitFor({ state: 'detached', timeout: 20000 });
@@ -636,7 +648,7 @@ scenarios['own-password'] = async (browser) => {
   } finally {
     await ctx.close();
   }
-  await loginFails(browser, name, spec.users[`${name}-old`], 'the replaced password');
+  await loginFails(browser, name, spec.users[`${name}-old`], 'the replaced password', { afterCache: true });
 };
 
 // ------------------------------------------------------------------------------------ contacts layout
@@ -655,9 +667,9 @@ scenarios.layout = async (browser) => {
         const railRight = m.nav ? m.nav.r : 0;
         check(m.list.l - railRight <= 64, `${vp.n}: the list column starts next to the rail, no centred gutter (rail right ${railRight}, list left ${m.list.l})`, JSON.stringify(m));
         check(m.list.l - m.main.l <= 48, `${vp.n}: the list column's left edge is near the content's left edge (${m.list.l - m.main.l}px)`);
-        check(m.list.w >= 300 && m.list.w <= 402, `${vp.n}: the list column is 300 to 400 px wide`, String(m.list.w));
-        check(m.detail && m.detail.r >= m.vw - 64 && m.detail.w > m.list.w * 1.5, `${vp.n}: the detail column takes the rest of the width`, JSON.stringify(m.detail));
-        check(/main--wide/.test(m.mainClass), `${vp.n}: the main element carries main--wide`, m.mainClass);
+        check(m.list.w >= 338 && m.list.w <= 422, `${vp.n}: the list column is the 420 px token (340 px below 1280 px)`, String(m.list.w));
+        check(m.detail && m.detail.r >= Math.min(m.vw, m.main.r) - 64 && m.detail.w > m.list.w * 1.5, `${vp.n}: the detail column takes the rest of the width of the page`, JSON.stringify(m.detail));
+        check(/page--split/.test(m.mainClass), `${vp.n}: the main element carries page--split`, m.mainClass);
       } else {
         check(m.list.l >= 0 && m.list.l <= 24 && m.list.r <= m.vw, `${vp.n}: the phone layout is the single column inside the viewport (list ${m.list.l}-${m.list.r} of ${m.vw})`);
         await overflow(page, 'contacts phone');
@@ -674,7 +686,7 @@ scenarios.layout = async (browser) => {
     await signIn(page, 'alice', '#/collections');
     await page.waitForSelector('[data-testid="collections-screen"][data-state="ready"]');
     const w = await page.evaluate(() => Math.round(document.querySelector('#main').getBoundingClientRect().width));
-    check(w <= 1000, 'a non-split screen (collections) keeps the readable column at 1440 px', String(w));
+    check(w <= 1440 && (await page.evaluate(() => document.querySelector('#main').classList.contains('page--manage'))), 'collections is a manage-template page at 1440 px: it fills the width up to the cap (R4a)', String(w));
   } finally {
     await ctx.close();
   }

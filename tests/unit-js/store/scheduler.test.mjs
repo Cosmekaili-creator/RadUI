@@ -290,3 +290,43 @@ test('re-registering a store replaces its callbacks and does not double the poll
   assert.equal(scheduler.unregister(st), false);
   assert.equal(scheduler.state(st), null);
 });
+
+test('the browser coming back online syncs every registered idle store at once, not the unregistered', async () => {
+  const { scheduler, win, clock } = setup();
+  const a = fakeStore();
+  const b = fakeStore();
+  const c = fakeStore();
+  scheduler.register(a);
+  scheduler.register(b);
+  await clock.advance(1000);
+  win.fire('online');
+  await tick();
+  assert.deepEqual(a.calls, ['online']);
+  assert.deepEqual(b.calls, ['online']);
+  assert.deepEqual(c.calls, []);
+});
+
+test('online does nothing while the page is hidden', async () => {
+  const { scheduler, win, doc } = setup();
+  const a = fakeStore();
+  scheduler.register(a);
+  doc.visibilityState = 'hidden';
+  win.fire('online');
+  await tick();
+  assert.deepEqual(a.calls, []);
+});
+
+test('enter() syncs a store that came from the cache and was not confirmed this session, even when its last sync is recent', async () => {
+  const { scheduler, clock } = setup();
+  const st = fakeStore();
+  st.lastSync = clock.now();
+  st.fromCache = true;
+  st.syncedThisSession = false;
+  await scheduler.enter(st);
+  assert.deepEqual(st.calls, ['enter']);
+  scheduler.unregister(st);
+  const ok = fakeStore();
+  ok.lastSync = clock.now();
+  await scheduler.enter(ok);
+  assert.deepEqual(ok.calls, [], 'a fresh store is not synced again');
+});

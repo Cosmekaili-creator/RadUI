@@ -217,11 +217,13 @@ test('renderDebug draws session, collections, counts and item rows, and readines
   for (let i = 0; i < 50 && readiness.state === 'loading'; i += 1) await new Promise((r) => setTimeout(r, 5));
   assert.equal(readiness.state, 'ready');
   assert.equal(find(root, 'debug-session-login').textContent, 'alice');
-  assert.equal(find(root, 'debug-health').textContent, 'Healthy (generation 2, rights active: Yes, service ok: Yes)');
+  assert.equal(find(root, 'debug-health').textContent, 'Healthy');
   assert.equal(find(root, 'debug-health').getAttribute('data-result'), 'ok');
+  const service = findAll(root, 'debug-check').find((c) => c.getAttribute('data-check') === 'service');
+  assert.match(service.textContent, /generation 2, rights active: Yes, service ok: Yes/);
   assert.equal(find(root, 'debug-session-type').textContent, 'Person', 'the account type is localized, not the raw value');
   assert.equal(find(root, 'debug-session-admin').textContent, 'No');
-  assert.ok(!/true|false/.test(find(root, 'debug-health').textContent), 'booleans are Yes/No');
+  assert.ok(!/true|false/.test(service.textContent), 'booleans are Yes/No');
   const cols = findAll(root, 'debug-collection');
   assert.equal(cols.length, 2);
   assert.equal(cols[1].getAttribute('data-source'), 'grant');
@@ -235,10 +237,10 @@ test('renderDebug draws session, collections, counts and item rows, and readines
   assert.equal(find(root, 'debug-config-appbase').textContent, '/app/');
   assert.ok(find(root, 'debug-config-warnings'));
   assert.equal(find(root, 'debug-progress').getAttribute('data-state'), 'done');
-  for (const id of ['debug-refresh', 'debug-signout']) assert.ok(find(root, id), id);
+  assert.ok(find(root, 'debug-refresh'));
+  assert.equal(find(root, 'debug-signout'), null, 'sign-out lives in the account menu now, not on this page');
   assert.equal(find(root, 'debug-dialog-test'), null, 'the blocking-dialog button is test scaffolding: hidden by default');
-  find(root, 'debug-signout').dispatchEvent(new Event('click'));
-  assert.equal(signedOut, 1);
+  assert.equal(signedOut, 0);
   assert.ok(activity.size >= 4);
 });
 
@@ -270,7 +272,7 @@ test('the blocking-dialog button shows only with app.debug (config.json "debug":
   assert.equal(find(await renderOnce({ params: { debug: '0' } }), 'debug-dialog-test'), null);
   assert.ok(find(await renderOnce({ extra: { debug: true } }), 'debug-dialog-test'));
   assert.ok(find(await renderOnce({ params: { debug: '1' } }), 'debug-dialog-test'));
-  assert.ok(find(await renderOnce({ params: { debug: '1' } }), 'debug-signout'), 'the other buttons are unaffected');
+  assert.ok(find(await renderOnce({ params: { debug: '1' } }), 'debug-refresh'), 'the other buttons are unaffected');
 });
 
 test('the account type is shown as a localized label, in both languages', async () => {
@@ -282,19 +284,29 @@ test('the account type is shown as a localized label, in both languages', async 
   assert.equal(find(await renderOnce({ me: bot, lang: 'fr' }), 'debug-session-admin').textContent, 'Oui');
 });
 
-test('the health card is drawn from me: ok, degraded, unknown; booleans are Yes/No', async () => {
+test('the account service fact and its check are drawn from me: ok, degraded, unknown; booleans are Yes/No', async () => {
   const card = async (opts) => {
     const root = await renderOnce(opts);
     const el = find(root, 'debug-health');
-    return [el.getAttribute('data-result'), el.textContent];
+    const row = findAll(root, 'debug-check').find((c) => c.getAttribute('data-check') === 'service');
+    return [el.getAttribute('data-result'), el.textContent, row.getAttribute('data-result'), row.textContent];
   };
-  assert.deepEqual(await card(), ['ok', 'Healthy (generation 2, rights active: Yes, service ok: Yes)']);
-  assert.deepEqual(await card({ lang: 'fr' }), ['ok', 'En bonne santé (génération 2, droits actifs : Oui, service ok : Oui)']);
-  assert.deepEqual(await card({ me: { ...ME, rightsActive: false } }), ['degraded', 'Reports a problem (generation 2, rights active: No, service ok: Yes)']);
-  assert.deepEqual(await card({ me: { ...ME, ok: false, rightsActive: false }, lang: 'fr' }), ['degraded', 'Signale un problème (génération 2, droits actifs : Non, service ok : Non)']);
-  // an older server that does not report the fields, and a failing `me`
-  assert.deepEqual(await card({ me: { ...ME, rightsActive: null, ok: null } }), ['unknown', 'Not reported by the account service (generation 2, rights active: -, service ok: -)']);
-  const [state, text] = await card({ me: new ApiError('network') });
-  assert.equal(state, 'unknown');
-  assert.ok(!/true|false/.test(text));
+  const ok = await card();
+  assert.deepEqual(ok.slice(0, 3), ['ok', 'Healthy', 'ok']);
+  assert.match(ok[3], /generation 2, rights active: Yes, service ok: Yes/);
+  const fr = await card({ lang: 'fr' });
+  assert.deepEqual(fr.slice(0, 2), ['ok', 'En bonne santé']);
+  assert.match(fr[3], /génération 2, droits actifs : Oui, service ok : Oui/);
+  const bad = await card({ me: { ...ME, rightsActive: false } });
+  assert.deepEqual(bad.slice(0, 3), ['degraded', 'Reports a problem', 'error']);
+  assert.match(bad[3], /rights active: No, service ok: Yes/);
+  const frBad = await card({ me: { ...ME, ok: false, rightsActive: false }, lang: 'fr' });
+  assert.deepEqual(frBad.slice(0, 2), ['degraded', 'Signale un problème']);
+  assert.match(frBad[3], /droits actifs : Non, service ok : Non/);
+  // an older server that does not report the fields, and a failing `me`: "not reported" is neither a pass nor a problem
+  const unknown = await card({ me: { ...ME, rightsActive: null, ok: null } });
+  assert.deepEqual(unknown.slice(0, 3), ['unknown', 'Not reported by the account service', 'skip']);
+  const failed = await card({ me: new ApiError('network') });
+  assert.equal(failed[0], 'unknown');
+  assert.ok(!/true|false/.test(failed[3]));
 });

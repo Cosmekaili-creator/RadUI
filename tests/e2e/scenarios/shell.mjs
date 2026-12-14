@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Suite `shell`: the app shell (login, sessions, routes, dialog, language and theme, keyboard, the diagnostics
 // page, the CSP surface) in the 8-combination matrix, plus the per-address login limiter (last: it blocks 127.0.0.1).
-// These are the run-1 scenarios; after run 2 a good login lands on #/contacts, the navigation has three links,
-// the tab order is skip link, brand, language, theme, Activity, sign-out, the three nav links, then the screen,
-// and the PWA manifest exists.
+// These are the run-1 scenarios; after run 2 a good login lands on #/contacts and the PWA manifest exists. Since the
+// redesign there is no top bar: the tab order is skip link, brand, the rail entries, Activity, Settings, the account
+// button, then the screen; sign-out lives in the account menu (the signOut helper opens it).
 import {
-  BASE, COMBOS, DICT, UI, accessibility, assertClean, check, contrast, debugDone, en, fr, harvestCsp, info, login, openPage,
-  overflow, ready, shot, sleep, spec, tid,
+  BASE, COMBOS, DICT, UI, accessibility, act, signOut, assertClean, check, contrast, debugDone, en, fr, harvestCsp, info, login, openPage,
+  overflow, pageChecks, pick, picked, ready, shot, signIn, sleep, spec, tid,
 } from '../lib/common.mjs';
 
 const FAST = process.argv.includes('--fast');
@@ -75,7 +75,7 @@ async function matrixCombo(browser, combo) {
     // good login -> lands on #/contacts, then open the diagnostics page
     await login(page, 'alice', spec.users.alice);
     check(page.url() === UI + '#/contacts', `good login lands on #/contacts: ${tag}`, page.url());
-    check((await tid(page, 'nav-contacts').getAttribute('aria-current')) === 'page' && (await tid(page, 'btn-sign-out').count()) === 1, `the navigation marks Contacts as current and the header has the sign-out button: ${tag}`);
+    check((await tid(page, 'nav-contacts').getAttribute('aria-current')) === 'page' && (await tid(page, 'btn-sign-out').count()) === 1, `the navigation marks Contacts as current and the account menu has the sign-out button: ${tag}`);
     check((await tid(page, 'status-text').textContent()).includes(L['login.ok'].replace('{login}', 'alice')), `persistent status "${L['login.ok'].replace('{login}', 'alice')}" on the landing screen: ${tag}`);
     await shot(page, `contacts-landing-${tag}`);
     await page.evaluate(() => { location.hash = '#/debug'; });
@@ -85,6 +85,14 @@ async function matrixCombo(browser, combo) {
     await checkDebug(page, 'alice', combo.lang, tag);
     check((await tid(page, 'debug-session-login').textContent()) === 'alice' && (await tid(page, 'debug-session-admin').textContent()) === L['common.yes'], `session card: login alice, administrator ${L['common.yes']}: ${tag}`);
     check((await tid(page, 'debug-health').getAttribute('data-result')) === 'ok', `backend health reachable and healthy: ${tag}`, await tid(page, 'debug-health').textContent());
+    check((await tid(page, 'debug-health-banner').getAttribute('data-state')) === 'ok' && (await page.locator('[data-testid="debug-check"][data-result="ok"]').count()) >= 5, `the health banner says everything works and the checks are listed: ${tag}`);
+    check((await page.locator('[data-testid="debug-check"][data-result="error"]').count()) === 0, `no check failed: ${tag}`);
+    await act(page, 'debug-copy');
+    await page.waitForFunction(() => document.querySelector('[data-testid="status-text"]') || document.querySelector('[data-testid="debug-copy-dialog"]'));
+    if (await page.locator('[data-testid="debug-copy-dialog"]').count()) {
+      check(/RadUI|Rapport/.test(await tid(page, 'debug-copy-text').inputValue()), `the report is shown when the clipboard refuses: ${tag}`);
+      await tid(page, 'debug-copy-close').click();
+    }
     await skipLink(page, `debug ${tag}`);
     await shot(page, `debug-${tag}`);
     await assertClean(page, watch, `debug ${tag}`);
@@ -107,7 +115,7 @@ async function matrixCombo(browser, combo) {
     // activity panel
     await page.evaluate(() => { location.hash = '#/debug'; });
     await debugDone(page);
-    await tid(page, 'activity-toggle').click();
+    await act(page, 'activity-toggle');
     const ops = await page.$$eval('[data-testid="activity-row"]', (rows) => rows.map((r) => `${r.dataset.op}:${r.dataset.result}`));
     check(ops.includes('login:ok') && ops.some((o) => o.startsWith('login:error')) && ops.includes('me:ok') && ops.some((o) => o.startsWith('discover')) && ops.some((o) => o.startsWith('count')), `Activity panel lists login (ok and failed), me, discover, count: ${tag}`, ops.join(','));
     await shot(page, `activity-${tag}`);
@@ -121,8 +129,8 @@ async function matrixCombo(browser, combo) {
     const man = await page.evaluate(async () => { const l = document.querySelector('link[rel="manifest"]'); if (!l) return null; const r = await fetch(l.href); return { status: r.status, type: r.headers.get('content-type'), json: await r.json() }; });
     check(man && man.status === 200 && /manifest\+json/.test(man.type || '') && man.json.display === 'standalone', `the PWA manifest is linked and served as application/manifest+json: ${tag}`, JSON.stringify(man && { s: man.status, t: man.type }));
 
-    // sign out
-    await tid(page, 'btn-sign-out').click();
+    // sign out (the account menu; More on a phone)
+    await signOut(page);
     await page.waitForFunction(() => location.hash.startsWith('#/login'));
     check(await page.evaluate(() => [sessionStorage.getItem('radui.auth'), localStorage.getItem('radui.auth')].every((v) => v === null)), `sign out clears both storages: ${tag}`);
     check(watch.wwwAuth.length === 0, `no response of the whole flow carried WWW-Authenticate: ${tag}`, watch.wwwAuth.join(','));
@@ -200,7 +208,7 @@ scenarios['storage'] = async (browser) => {
     check(await p2.evaluate(() => location.hash) === '#/login', 'stay OFF: a NEW TAB is not signed in (sessionStorage is per tab)');
     await p2.close();
     // sign out clears everything
-    await tid(page, 'debug-signout').click();
+    await signOut(page);
     await page.waitForFunction(() => location.hash.startsWith('#/login'));
     st = await page.evaluate(() => ({ s: sessionStorage.getItem('radui.auth'), l: localStorage.getItem('radui.auth') }));
     check(st.s === null && st.l === null, 'sign out (stay OFF) clears sessionStorage and localStorage');
@@ -220,7 +228,7 @@ scenarios['storage'] = async (browser) => {
     await page.reload();
     await ready(page);
     check(page.url() === UI + '#/debug', 'stay ON: survives a reload');
-    await tid(page, 'debug-signout').click();
+    await signOut(page);
     await page.waitForFunction(() => location.hash.startsWith('#/login'));
     st = await page.evaluate(() => ({ s: sessionStorage.getItem('radui.auth'), l: localStorage.getItem('radui.auth') }));
     check(st.s === null && st.l === null, 'sign out (stay ON) clears both storages');
@@ -268,7 +276,7 @@ scenarios['routes'] = async (browser) => {
     // an open redirect through next= is ignored
     await page.evaluate(() => { location.hash = '#/debug'; });
     await debugDone(page);
-    await tid(page, 'debug-signout').click();
+    await signOut(page);
     await page.goto(UI + '#/login?next=https://evil.example.net/');
     await ready(page);
     await login(page, 'alice', spec.users.alice);
@@ -339,45 +347,72 @@ scenarios['language-theme'] = async (browser) => {
     await tid(page, 'login-username').fill('typed-login');
     await tid(page, 'login-password').fill('typed-secret');
     await tid(page, 'login-stay').check();
-    await tid(page, 'lang-select').selectOption('fr');
+    await pick(page, 'login-lang', 'fr');
     await sleep(300);
     check((await tid(page, 'login-submit').textContent()).trim() === fr['login.submit'], 'switching to FR translates the form (no reload)');
     check(await tid(page, 'login-username').inputValue() === 'typed-login' && await tid(page, 'login-password').inputValue() === 'typed-secret' && await tid(page, 'login-stay').isChecked(), 'FR switch keeps the typed login, password and the stay box');
     check(await page.evaluate(() => document.documentElement.lang) === 'fr', 'html lang is now fr');
-    await tid(page, 'lang-select').selectOption('en');
+    await pick(page, 'login-lang', 'en');
     await sleep(300);
     check(await tid(page, 'login-username').inputValue() === 'typed-login' && (await tid(page, 'login-submit').textContent()).trim() === en['login.submit'], 'FR to EN switch keeps the typed login too');
     // error state survives the language switch and is retranslated
     await tid(page, 'login-password').fill('wrong');
     await tid(page, 'login-submit').click();
     await page.waitForFunction(() => document.querySelector('[data-testid="login-error"]')?.textContent.trim().length > 0);
-    await tid(page, 'lang-select').selectOption('fr');
+    await pick(page, 'login-lang', 'fr');
     await sleep(300);
     check((await tid(page, 'login-error').textContent()).trim() === fr['login.err.bad'], 'the visible error is retranslated when the language changes');
     await page.reload();
     await ready(page);
-    check(await page.evaluate(() => document.documentElement.lang) === 'fr' && (await tid(page, 'lang-select').inputValue()) === 'fr', 'the language choice is remembered across a reload');
+    check(await page.evaluate(() => document.documentElement.lang) === 'fr' && (await picked(page, 'login-lang')) === 'fr', 'the language choice is remembered across a reload');
     // theme
     const bg = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
     const attr = () => page.evaluate(() => document.documentElement.getAttribute('data-theme'));
-    check(await bg() === 'rgb(242, 242, 238)' && (await attr()) === null, 'theme auto + light OS: light tokens, no data-theme');
-    await tid(page, 'theme-select').selectOption('dark');
-    check(await bg() === 'rgb(22, 23, 22)' && (await attr()) === 'dark', 'theme "dark": dark tokens, data-theme=dark');
+    check(await bg() === 'rgb(241, 243, 240)' && (await attr()) === null, 'theme auto + light OS: light tokens, no data-theme');
+    await pick(page, 'login-theme', 'dark');
+    check(await bg() === 'rgb(15, 21, 20)' && (await attr()) === 'dark', 'theme "dark": dark tokens, data-theme=dark');
     await shot(page, 'login-theme-dark-forced-fr');
     await contrast(page, 'forced dark', { tokens: true });
-    await tid(page, 'theme-select').selectOption('light');
-    check(await bg() === 'rgb(242, 242, 238)' && (await attr()) === 'light', 'theme "light": light tokens, data-theme=light');
+    await pick(page, 'login-theme', 'light');
+    check(await bg() === 'rgb(241, 243, 240)' && (await attr()) === 'light', 'theme "light": light tokens, data-theme=light');
     await contrast(page, 'forced light', { tokens: true });
-    await tid(page, 'theme-select').selectOption('dark');
+    await pick(page, 'login-theme', 'dark');
     await page.reload();
     await ready(page);
-    check(await bg() === 'rgb(22, 23, 22)', 'the theme choice survives a reload');
-    await tid(page, 'theme-select').selectOption('auto');
-    check((await attr()) === null && await bg() === 'rgb(242, 242, 238)', 'theme "auto" follows the (light) OS again');
+    check(await bg() === 'rgb(15, 21, 20)', 'the theme choice survives a reload');
+    await pick(page, 'login-theme', 'auto');
+    check((await attr()) === null && await bg() === 'rgb(241, 243, 240)', 'theme "auto" follows the (light) OS again');
     await page.emulateMedia({ colorScheme: 'dark' });
-    check(await bg() === 'rgb(22, 23, 22)', 'theme "auto" follows a dark OS scheme live');
+    check(await bg() === 'rgb(15, 21, 20)', 'theme "auto" follows a dark OS scheme live');
     await page.emulateMedia({ colorScheme: 'light' });
     await assertClean(page, watch, 'language and theme scenario');
+  } finally { await ctx.close(); }
+};
+
+// The language and theme segments under the login card (the redesign's login is outside the shell)
+scenarios['login-segments'] = async (browser) => {
+  const { ctx, page, watch } = await openPage(browser, { scheme: 'light', lang: 'en' });
+  try {
+    await page.goto(UI);
+    await ready(page);
+    check((await picked(page, 'login-lang')) === 'en' && (await picked(page, 'login-theme')) === 'auto', 'the login segments show the language in use and the theme preference');
+    await tid(page, 'login-username').fill('typed-login');
+    await pick(page, 'login-lang', 'fr');
+    await sleep(300);
+    check((await tid(page, 'login-submit').textContent()).trim() === fr['login.submit'] && (await tid(page, 'login-username').inputValue()) === 'typed-login', 'the language segment translates the form and keeps what was typed');
+    check((await picked(page, 'login-lang')) === 'fr' && (await picked(page, 'lang-select')) === 'fr', 'the login segment and the account menu choice agree on the language');
+    const bg = () => page.evaluate(() => getComputedStyle(document.body).backgroundColor);
+    const metas = () => page.evaluate(() => [...document.querySelectorAll('meta[name="theme-color"]')].map((m) => m.getAttribute('content')));
+    await pick(page, 'login-theme', 'dark');
+    check((await bg()) === 'rgb(15, 21, 20)' && (await picked(page, 'theme-select')) === 'dark', 'the theme segment applies the dark tokens and the account menu choice follows');
+    check((await metas()).every((c) => c === '#0f1514'), 'a forced dark theme sets both theme-color metas to the dark colour', (await metas()).join(','));
+    await contrast(page, 'login, dark forced', { tokens: true });
+    await accessibility(page, 'login segments');
+    await pick(page, 'login-theme', 'light');
+    check((await bg()) === 'rgb(241, 243, 240)' && (await metas()).every((c) => c === '#f1f3f0'), 'the light theme sets the light colour on both metas');
+    await pick(page, 'login-theme', 'auto');
+    check((await metas()).join(',') === '#f1f3f0,#0f1514', 'auto gives each scheme its own theme-color back', (await metas()).join(','));
+    await assertClean(page, watch, 'login segments');
   } finally { await ctx.close(); }
 };
 
@@ -417,8 +452,8 @@ scenarios['keyboard'] = async (browser) => {
     for (let i = 0; i < 16; i++) { await page.keyboard.press('Tab'); order.push(await focused()); }
     const names = order.map((o) => o.split('|')[0]);
     info('tab order on #/debug: ' + names.join(' > '));
-    // DOM order: header (brand, language, theme, Activity, sign-out), then the navigation, then the screen
-    const want = ['skip-link', 'brand', 'lang-select', 'theme-select', 'activity-toggle', 'btn-sign-out', 'nav-calendar', 'nav-tasks', 'nav-contacts', 'nav-collections', 'nav-users', 'nav-settings', 'nav-debug', 'debug-refresh', 'debug-dialog-test', 'debug-signout'];
+    // DOM order: brand, the rail entries, Activity, Settings, the account button, then the screen's header actions (the primary last; no top bar)
+    const want = ['skip-link', 'brand', 'nav-calendar', 'nav-tasks', 'nav-contacts', 'nav-collections', 'nav-users', 'nav-debug', 'activity-toggle', 'nav-settings', 'account-button', 'debug-dialog-test', 'debug-copy', 'debug-refresh'];
     check(want.every((n, i) => names[i] === n), 'Tab order on #/debug follows the visual order', names.slice(0, want.length).join(','));
     check(order.slice(0, want.length).every((o) => o.endsWith('visible|ring')), 'every Tab stop shows a focus ring', order.filter((o) => !o.endsWith('visible|ring')).join(','));
     // skip link
@@ -437,6 +472,149 @@ scenarios['keyboard'] = async (browser) => {
     check(await tid(page, 'activity-toggle').getAttribute('aria-expanded') === 'false' && await page.evaluate(() => document.activeElement.dataset.testid) === 'activity-toggle', 'closing the panel returns focus to the Activity button');
     await assertClean(page, watch, 'keyboard scenario');
   } finally { await ctx.close(); }
+};
+
+// The rail and the phone sheet (R1b): account menu, language and theme from it, sign-out, the compact rail, the Plus sheet
+scenarios['rail'] = async (browser) => {
+  const box = (page, id) => tid(page, id).boundingBox();
+  // ---- desktop, full rail
+  {
+    const { ctx, page, watch } = await openPage(browser, { w: 1280, h: 800, lang: 'en' });
+    try {
+      await signIn(page, 'alice', '#/settings');
+      await page.waitForFunction(() => document.querySelector('[data-testid="nav-users"]') && !document.querySelector('[data-testid="nav-users"]').closest('[hidden]'));
+      check(await tid(page, 'nav-more').isHidden() && await tid(page, 'nav-scrim').isHidden() && await tid(page, 'nav-back').isHidden(), 'desktop: no More tab, no scrim, no back arrow');
+      check((await box(page, 'main-nav')).width >= 230 && (await tid(page, 'nav-calendar').textContent()).trim() === en['nav.calendar'], 'desktop 1280: the 240 px rail with labels');
+      check(await tid(page, 'nav-admin-label').isVisible() && (await tid(page, 'nav-admin-label').textContent()).trim() === en['nav.admin'], 'the Administration label is drawn for an administrator');
+      check((await tid(page, 'account-button').textContent()).includes('alice') && (await tid(page, 'account-button').textContent()).includes(en['account.role.admin']), 'the account button shows the login and the role');
+      check((await tid(page, 'nav-settings').getAttribute('aria-current')) === 'page' && (await tid(page, 'app-header').count()) === 0, 'Settings is current in the rail; there is no top bar');
+      // account menu
+      check(await tid(page, 'account-menu').isHidden(), 'the account menu starts closed');
+      await tid(page, 'account-button').click();
+      check(await tid(page, 'account-menu').isVisible() && (await tid(page, 'account-button').getAttribute('aria-expanded')) === 'true', 'the account button opens the menu');
+      check(await page.evaluate(() => document.getElementById('account-menu').contains(document.activeElement)), 'focus moves into the menu (the checked choice)');
+      await accessibility(page, 'account menu open');
+      await contrast(page, 'account menu open');
+      await shot(page, 'rail-account-menu-desktop-light-en');
+      await pick(page, 'lang-select', 'fr');
+      await sleep(300);
+      check((await page.evaluate(() => document.documentElement.lang)) === 'fr' && (await tid(page, 'nav-calendar').textContent()).trim() === fr['nav.calendar'] && (await picked(page, 'lang-select')) === 'fr', 'the language choice of the account menu translates the rail and the page');
+      check(await tid(page, 'account-menu').isVisible(), 'and the menu stays open');
+      await pick(page, 'theme-select', 'dark');
+      check((await page.evaluate(() => getComputedStyle(document.body).backgroundColor)) === 'rgb(15, 21, 20)' && (await picked(page, 'theme-select')) === 'dark', 'the theme choice of the account menu applies the dark tokens');
+      await page.keyboard.press('Escape');
+      check(await tid(page, 'account-menu').isHidden() && await page.evaluate(() => document.activeElement.dataset.testid) === 'account-button', 'Escape closes the menu and returns focus to the account button');
+      check(!(await page.evaluate(() => ['role', 'aria-modal', 'aria-label'].some((a) => document.getElementById('nav-more-sheet').hasAttribute(a)))), 'desktop: the (display: contents) sheet container is no dialog');
+      // the Settings link of the menu while Settings is the current page: no navigation, the menu still closes and the focus is kept
+      await tid(page, 'account-button').click();
+      check(await tid(page, 'account-menu').isVisible() && await tid(page, 'account-settings').isVisible(), 'the account menu offers its Settings link');
+      await tid(page, 'account-settings').click();
+      check(await tid(page, 'account-menu').isHidden() && await page.evaluate(() => document.activeElement.dataset.testid) === 'account-button' && await page.evaluate(() => location.hash) === '#/settings', 'a link to the current page closes the menu and keeps the focus on the account button');
+      await pick(page, 'lang-select', 'en');
+      await pick(page, 'theme-select', 'light');
+      await sleep(200);
+      // Activity badge
+      const badge = (await tid(page, 'activity-badge').textContent()).trim();
+      check(await tid(page, 'activity-badge').isVisible() && /^(\d|9\+)$/.test(badge), 'the Activity entry shows an unread badge after sign-in', badge);
+      await tid(page, 'activity-toggle').click();
+      check(await tid(page, 'activity-badge').isHidden() && await tid(page, 'activity-panel').isVisible(), 'opening Activity clears the badge');
+      await page.keyboard.press('Escape');
+      check(await tid(page, 'activity-panel').isHidden() && await page.evaluate(() => document.activeElement.dataset.testid) === 'activity-toggle', 'Escape closes the drawer and returns focus to its entry');
+      await assertClean(page, watch, 'rail desktop');
+      await signOut(page);
+      await page.waitForFunction(() => location.hash.startsWith('#/login'));
+      check(await tid(page, 'main-nav').isHidden(), 'signed out: no rail');
+    } finally { await ctx.close(); }
+  }
+  // ---- a plain member sees no Administration label; the compact rail at 1100 px
+  {
+    const { ctx, page, watch } = await openPage(browser, { w: 1100, h: 800, lang: 'en' });
+    try {
+      await signIn(page, 'bob', '#/contacts');
+      await page.waitForFunction(() => document.querySelector('[data-testid="account-role"], #account-role')?.textContent.trim().length > 0);
+      check(await tid(page, 'nav-users').isHidden() && await tid(page, 'nav-admin-label').isHidden() && await tid(page, 'nav-debug').isVisible(), 'a member: no Users entry and no Administration label; Diagnostics is still offered');
+      const w = (await box(page, 'main-nav')).width;
+      check(w >= 70 && w <= 74, 'compact rail at 1100 px: the 72 px icon rail', String(w));
+      check((await tid(page, 'nav-calendar').getAttribute('title')) === en['nav.calendar'] && (await box(page, 'nav-calendar')).width <= 56, 'its entries are icons with a tooltip (title)');
+      check((await box(page, 'screen')).x >= 72, 'the page starts after the rail');
+      await tid(page, 'account-button').click();
+      check(await tid(page, 'account-menu').isVisible(), 'the account menu opens from the compact rail');
+      await shot(page, 'rail-compact-desktop-light-en');
+      await page.keyboard.press('Escape');
+      await pageChecks(page, watch, 'compact rail');
+    } finally { await ctx.close(); }
+  }
+  // ---- phone: tab bar and the Plus sheet
+  {
+    const { ctx, page, watch } = await openPage(browser, { w: 390, h: 844, lang: 'en', scheme: 'dark' });
+    try {
+      await signIn(page, 'alice', '#/contacts');
+      await page.waitForFunction(() => { const e = document.querySelector('[data-testid="activity-badge"]'); return !!e && e.textContent.trim().length > 0; });
+      const nav = await box(page, 'main-nav');
+      check(nav.y + nav.height >= 843 && (await tid(page, 'nav-more').isVisible()) && await tid(page, 'brand').isHidden() && await tid(page, 'account-button').isHidden(), 'phone: a bottom tab bar with More; no brand, no account button');
+      check(await tid(page, 'nav-users').isHidden() && await tid(page, 'btn-sign-out').isHidden() && await tid(page, 'nav-more-sheet').isHidden(), 'the sheet and its entries are closed');
+      for (const id of ['nav-calendar', 'nav-tasks', 'nav-contacts', 'nav-collections', 'nav-more']) check((await box(page, id)).height >= 44 && (await box(page, id)).width >= 44, `phone: the ${id} tab is at least 44 px`);
+      await pageChecks(page, watch, 'phone tab bar');
+      await tid(page, 'nav-more').click();
+      check(await tid(page, 'nav-more-sheet').isVisible() && (await tid(page, 'nav-more').getAttribute('aria-expanded')) === 'true' && await tid(page, 'nav-scrim').isVisible(), 'More opens the sheet with a scrim');
+      for (const id of ['nav-users', 'nav-debug', 'activity-toggle', 'nav-settings', 'btn-sign-out', 'lang-select', 'theme-select']) check(await tid(page, id).isVisible(), `the sheet shows ${id}`);
+      check(await tid(page, 'account-settings').isHidden(), 'the Settings link of the popover is not repeated in the sheet');
+      check(await page.evaluate(() => { const e = document.getElementById('nav-more-sheet'); return e.getAttribute('role') === 'dialog' && e.getAttribute('aria-modal') === 'true'; }) && (await tid(page, 'nav-more-sheet').getAttribute('aria-label')) === en['nav.more'], 'the open sheet is a named modal dialog');
+      // Tab (and Shift+Tab) cannot leave the sheet
+      let trapped = true;
+      const inSheet = () => page.evaluate(() => document.getElementById('nav-more-sheet').contains(document.activeElement));
+      for (let i = 0; i < 16 && trapped; i++) { await page.keyboard.press('Tab'); trapped = await inSheet(); }
+      check(trapped, 'phone sheet: 16 Tab presses stay inside the sheet');
+      for (let i = 0; i < 6 && trapped; i++) { await page.keyboard.press('Shift+Tab'); trapped = await inSheet(); }
+      check(trapped, 'phone sheet: Shift+Tab stays inside the sheet');
+      check((await page.evaluate(() => document.getElementById('main').hasAttribute('inert'))), 'the page behind the sheet is inert');
+      check((await tid(page, 'activity-badge').isVisible()), 'the Activity row carries the unread badge');
+      const row = await page.evaluate(() => {
+        const r = (e) => e.getBoundingClientRect();
+        const b = document.querySelector('[data-testid="activity-toggle"]');
+        const label = b.querySelector('.nav__label');
+        const badge = b.querySelector('.nav__badge');
+        const chev = b.querySelector('.nav__chev');
+        return { row: r(b), label: r(label), badge: r(badge), chev: r(chev), text: label.scrollWidth };
+      });
+      check(row.badge.left >= row.label.left && row.badge.left - (row.label.left + row.text) < 24 && row.badge.right <= row.chev.left && row.row.right - row.chev.right <= 16, 'phone Activity row: the badge sits beside the label and the chevron at the right edge', JSON.stringify(row));
+      for (const id of ['nav-users', 'nav-debug', 'activity-toggle', 'nav-settings', 'btn-sign-out', 'nav-more-close']) check((await box(page, id)).height >= 44, `phone sheet: ${id} is at least 44 px high`);
+      await shot(page, 'rail-plus-sheet-phone-dark-en');
+      await pageChecks(page, watch, 'phone More sheet');
+      await page.keyboard.press('Escape');
+      check(await tid(page, 'nav-more-sheet').isHidden() && !(await page.evaluate(() => document.getElementById('main').hasAttribute('inert'))) && await page.evaluate(() => document.activeElement.dataset.testid) === 'nav-more', 'Escape closes the sheet, the page is live again and focus returns to More');
+      await tid(page, 'nav-more').click();
+      await tid(page, 'nav-more-close').click();
+      check(await tid(page, 'nav-more-sheet').isHidden(), 'the grab handle closes the sheet');
+      await tid(page, 'nav-more').click();
+      await tid(page, 'nav-scrim').click({ position: { x: 20, y: 20 } });
+      check(await tid(page, 'nav-more-sheet').isHidden(), 'the scrim closes the sheet');
+      // language and theme from the sheet; a page of the sheet marks More and offers the way back
+      await pick(page, 'theme-select', 'light');
+      check((await page.evaluate(() => document.documentElement.getAttribute('data-theme'))) === 'light', 'the theme choice works from the sheet');
+      await pick(page, 'theme-select', 'dark');
+      await tid(page, 'nav-settings').click();
+      await page.waitForFunction(() => location.hash === '#/settings');
+      await ready(page);
+      check(await tid(page, 'nav-more-sheet').isHidden() && (await tid(page, 'nav-more').getAttribute('data-current')) === 'true', 'following a link of the sheet closes it and marks More as the current tab');
+      check(await tid(page, 'nav-back').isVisible(), 'phone: a back arrow on Settings');
+      await tid(page, 'nav-back').click();
+      check(await tid(page, 'nav-more-sheet').isVisible(), 'the back arrow reopens the sheet');
+      await tid(page, 'nav-settings').click(); // the page that is already open: no navigation, the sheet closes and the focus is kept
+      check(await tid(page, 'nav-more-sheet').isHidden() && await page.evaluate(() => document.activeElement.dataset.testid) === 'nav-more' && await page.evaluate(() => location.hash) === '#/settings', 'a sheet link to the current page closes the sheet and keeps the focus (on More)');
+      await tid(page, 'nav-more').click();
+      await page.keyboard.press('Escape');
+      await tid(page, 'nav-more').click();
+      await tid(page, 'activity-toggle').click();
+      check(await tid(page, 'activity-panel').isVisible() && await tid(page, 'nav-more-sheet').isHidden(), 'Activity from the sheet opens the drawer and closes the sheet');
+      await tid(page, 'activity-close').click();
+      check(await page.evaluate(() => document.activeElement.dataset.testid) === 'nav-more', 'closing the drawer on a phone returns focus to More');
+      await assertClean(page, watch, 'rail phone');
+      await signOut(page);
+      await page.waitForFunction(() => location.hash.startsWith('#/login'));
+      check(await tid(page, 'main-nav').isHidden(), 'phone: sign-out from the sheet ends the session');
+    } finally { await ctx.close(); }
+  }
 };
 
 scenarios['agent-account'] = async (browser) => {

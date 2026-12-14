@@ -10,6 +10,7 @@ every timer and listener and drop every store.
 |---|---|
 | `access.js` | Accessible collections and the access level of each (`own`, `readwrite`, `read`), from `GET me`, `GET me/access` and discovery. |
 | `itemstore.js` | One store per collection: server text and ETag only; sync, index hook, change events. |
+| `cachekey.js`, `persist.js`, `persist-idb.js`, `nopersist.js` | The per-account local copy in IndexedDB (see "Local copy" below). `persist-idb.js` is the only module that stores data in IndexedDB and is loaded by dynamic import, only when "Stay signed in" is on. |
 | `scheduler.js` | When registered stores sync: triggers, backoff, visibility. |
 | `writes.js` | The only write path (contacts, events, tasks). |
 | `calops.js` | Operation lists for events and tasks (data, not closures), applied to a fresh item. |
@@ -39,6 +40,52 @@ then lists everything again to pick up any difference. Events: `subscribe(fn)` r
 'state', ...}`. `refresh({reason})` is a sync, `reload()` forgets the sync state and lists everything again.
 Activity gets a `sync` line only when something changed, on a user-started load, and on the first error of a
 streak (a poll every minute would otherwise fill the 50-line log).
+
+## Local copy (IndexedDB)
+
+Since milestone M2 the item stores and the access snapshot can be written through to IndexedDB, so a reload or an
+offline start shows the data at once and syncs only a delta. `src/js/cachepolicy.js` decides whether a copy exists;
+`store/persist.js` is the backend-agnostic layer (a backend, timers and the clock are injected; the Node tests use the
+fake IndexedDB of `tests/unit-js/store/_fakeidb.mjs`); `store/persist-idb.js` is the IndexedDB backend.
+
+**Invariant D3: a local copy exists if and only if a remembered credential exists.** "Remembered" means the credential in
+`localStorage` ("Stay signed in"), read through `auth.remembered()`, never this tab's own session. `enforce()` of the
+cache policy runs at boot, on every `auth.subscribe` notification (sign-in, sign-out, expiry) and on the `storage` event
+of another tab: with a remembered login L it deletes every `radui-cache-*` database except that of L, with none it deletes
+them all. A tab that signs in without "stay" removes the remembered credential, so the copy of the previous user goes with
+it. The registry `radui.cache.dbs` in `localStorage` is written before a database is first opened, and
+`indexedDB.databases()` is the backstop.
+
+**Name.** `radui-cache-<first 32 hex of SHA-256('radui-cache/v1\n' + login + '\n' + radicaleBase)>`. The login keeps its
+case (the server's login rules decide equality). The hash is unsalted: it tells an observer of the origin's databases
+which login a copy belongs to only if they can already guess the login.
+
+**Schema 1** (any other version: all stores are dropped and recreated, then re-filled by the next sync): `meta` (schema, owner, scan version), `access`
+(the access snapshot), `collections` (key `href`: the sync token, a `complete` flag) and `items` (key
+`href`, index `byCollection`: `{href, collection, etag, text, ix}` where `ix` is the text scan of a calendar item).
+
+**Writes** are batched (50 ms, or at once when a sync state is part of the batch) and a flush is ONE read-write
+transaction, so the sync token is committed together with the items it covers. The queue merges last-operation-wins per
+href; a reload (`clear`) drops what was queued before it. A collection record with `complete: false` and no token is
+written when items arrive without a state: hydrate then treats the store as partial (cold), never as complete.
+
+**Hydrate** (time-sliced since M3.2: slices of about 10 ms with a yield to the event loop between them, `store/yield.js`; `hydrated` stays false until the last slice, so a write, delete or seed that lands between two slices is never overwritten; the first announcement runs in a task of its own) (`store.hydrate()`, awaited as `store.ready` by every screen before it decides loaded or not): it reads the
+collection record and its items. `loaded` becomes true only for `complete === true`; the sync token is kept so the first
+sync is a delta. It never overwrites an href that the session already wrote, deleted or synced (tombstones for writes made
+before the read finished). The stored scan `ix` seeds `indexHint(href)` so the calendar does not scan again. The access
+snapshot hydrates the collection list; it is kept `stale` until a clean refetch (`res.ok` and no discovery, API or `me`
+error) replaces it, and a stale snapshot is never replaced by a partial discovery. A failed revalidation is tried again on `online` and on window focus. The collection list snapshot and the removal of stored collections that are gone (`persist.keep()`) happen only after such a clean refetch: a deployment without the account API (or with a failing `me`) never saves a snapshot and never prunes removed collections from the local copy until a clean refetch happens; they are erased at sign-out anyway.
+
+**Failure modes: always memory-only, never a broken screen.** Open races a 1.5 s timeout (a late connection is closed at
+once); no IndexedDB, a blocked or refused open, a transaction or quota error or an exception all end in `createNoPersist()`
+behaviour for the rest of the session. Quota and transaction errors also delete the database (a half copy is worse than
+none). `versionchange` and a closed connection do not wipe. Writes never wait for the copy.
+
+**Invalidation.** The copy is a cache of the server and the server is always right: ETags go into the write path as stored,
+so a stale ETag gives the usual 412 and the conflict dialog; a lost collection (404, 403) deletes its records; a sign-out,
+an expired session, a different remembered login, the Settings button "Clear data stored on this device"
+(`store.clearLocalData()`) and the self-destruct worker (best effort) delete the database. Nothing of the copy is ever
+served by the service worker (a static test checks that `sw.js` never mentions IndexedDB or caches DAV data).
 
 ## Scheduler
 
@@ -143,11 +190,40 @@ identity of their RECURRENCE-ID. A VTIMEZONE the server adds is therefore never 
 (`touchedOfOps`) is compared; new items, tails and copies are compared completely (`TOUCH_ALL`).
 `putNew` recognises a retry whose first attempt worked by projection (never by bytes).
 
-**Calendars manager** (`createCalendars`, also `ctx.calendars`): `enable({href, kind})` opens the item store and registers
-it with the scheduler (only enabled stores are polled); `disable(href)` unregisters and drops it; `setEnabled(list)`;
-`occurrences(from, to, {limit})` merges `item.expand` of every enabled calendar (window padded by a day, at most 2,000
-occurrences per item, `truncated`, `unreadable`, `loading` until the model is loaded); `entries({kind})`; `parse(entry)`
-(one parse per href and ETag, for reading only; writes always re-open a fresh item); `subscribe(fn)`.
+**Calendars manager** (`createCalendars`, also `ctx.calendars`). Stores are RESIDENT for the whole session: the first time
+a calendar or task list is needed its item store is created and kept, with its items, until the collection is deleted or
+the account loses access to it. Screens `acquire({href, kind})` it (refcounted; the first holder starts polling and the
+entering sync) and `release(href, store)` it when they leave (the last holder stops the polling; the store, its text and
+every derived cache stay, so coming back needs no download, only the entering sync). `forget(href)` drops the store and
+all caches of it; a screen never calls it (a static test pins that nothing under `src/js/views/` calls `stores.drop` or
+`cals.forget`). Releasing a store that was forgotten meanwhile does nothing. `enable`, `disable`, `isEnabled`,
+`enabledHrefs` and `setEnabled` are deprecated aliases of the above for one milestone.
+
+Reading is cheap first: a text scan per item (`model/scan.js`: kind, UID, padded bounds, `always`) says whether the full
+`openItem` is needed. `occurrences(from, to, {limit})` opens only the items that can touch the window (padded by a day)
+plus the ones the scan cannot vouch for (series, overrides, doubtful structures: `always`), at most 2,000 occurrences per
+item, with `truncated`, `unreadable` (only items that were actually considered) and `loading` until the model is loaded.
+`entries({kind})` never opens an item of another kind that the scan can classify; `keyEntries()` and
+`findByKey(collection, key, kind)` give the route keys without opening everything. The parsed items live in an LRU
+(`store/readcache.js`, 800 outside a render pass; a pass pins what it touched) together with a memo of the last two
+windows per item. `parse(entry)` is for reading only; writes always re-open a fresh item.
+
+**Access drop rule.** A resident store is dropped only after a refetch of the access list that ran without any error
+(no `error`, `apiError` or `meError`), and only for collections that are neither listed nor reported as `unavailable`.
+A backend blip never empties the caches.
+
+**Partial and progressive loading.** The DAV client fetches the first 100 items of a collection in one multiget, then
+250 (`multigetSecond`: the first big response is parsed by code that is not warm yet), then 500 at a time (`multigetFirst`, `multigetChunk`; `multigetParallel` defaults to 1, at most 3; at most 6 REPORT requests
+are in flight per client, writes are never limited). The item store applies each chunk as it arrives (`sync` events with
+`partial: true`, `progress: {received, total}` and `view`), commits the ETags with it (so a sync that dies after two
+chunks fetches only the rest on retry) and the sync token only at the end. `store.complete` (= `loaded`) is true only
+after a sync finished; `seed(list)` and partial chunks never set it. `store.view` is `{phase, freshness, fromCache,
+lastSync, progress, error}` (`store/viewstate.js`): phase `empty|loading|partial|ready`, freshness
+`fresh|refreshing|stale|offline|error`. Screens put them in `data-load` and `data-fresh` on their root and show
+"Loading n of total..." or "Updating..." as an aria-hidden suffix on the status line; while a store is partial the calendar screen
+repaints at most once per 100 ms and leaves at least 3 times the last render's duration between two repaints
+(`partialDelay`), skips a chunk that has nothing in the shown period (`calendars.touchesWindow`, scan bounds only; the suffix
+still moves), and draws the final state at once when the load ends. The scheduler also syncs every registered store when the browser comes back `online`.
 
 **Collections.** `mkcol`/`mkcalendar` refuse with `exists` when the href is known to the access list; otherwise the
 href is probed first (404: go on; found: `exists`; another error: `grants-unchecked`), so no revocation can ever
@@ -177,4 +253,7 @@ the file name is `<displayname-slug>-<YYYY-MM-DD>.<vcf|ics>`.
 `node --test tests/unit-js/store` (fake clock, fake document, in-memory DAV server with scriptable failures and a
 Radicale-like re-serialisation step, fake account service; `_cal.mjs` adds a multi-calendar server with
 `loseResponse` (the PUT is applied, the client sees a network error) and `afterPut` (another client acts in between)).
-`static.test.mjs` scans `views/`, `contacts/`, `calendar/` and `tasks/` for direct write calls.
+`static.test.mjs` scans `views/`, `contacts/`, `calendar/` and `tasks/` for direct write calls, and checks that only
+`persist-idb.js` and `cachepolicy.js` mention `indexedDB` and that `persist-idb.js` is only imported dynamically.
+The local copy has `persist.test.mjs`, `itemstore-persist.test.mjs`, `access-persist.test.mjs`, `calendars-persist.test.mjs`,
+`cachekey.test.mjs` and `tests/unit-js/app/cache-policy.test.mjs`; the browser suite is `cache` (see `docs/testing.md`).

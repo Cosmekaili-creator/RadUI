@@ -5,7 +5,7 @@
 // no horizontal overflow; an accessible name and a data-testid on every control; contrast of 4.5:1). Files go to
 // tests/e2e/shots/ (git-ignored) as <screen>-<viewport>-<scheme>-<lang>.png.
 import {
-  COMBOS, DICT, api, check, cryptoUuid, dav, davGet, davPut, go, makeBook, openPage, pageChecks, ready, shot, signIn, sleep, spec, tid, uniq, vcard,
+  COMBOS, DICT, api, check, cryptoUuid, dav, davGet, davPut, go, makeBook, openPage, pageChecks, ready, shot, signIn, sleep, spec, tid, uniq, vcard, act,
 } from '../lib/common.mjs';
 import { detailHash, editHash, enc, listHash } from '../lib/ui.mjs';
 
@@ -71,13 +71,13 @@ async function runCombo(browser, combo, { extra }) {
     // delete dialog of a contact
     await go(page, detailHash('/alice/contacts/', CORE.rick));
     await page.getByTestId('contact-detail').waitFor();
-    await tid(page, 'btn-delete-contact').click();
+    await act(page, 'btn-delete-contact');
     await tid(page, 'dialog-delete-contact').waitFor();
     await capture(page, watch, 'contact-delete-dialog', tag);
     await tid(page, 'dialog-cancel').click();
     // import dialog
     await go(page, listHash('/alice/contacts/'));
-    await tid(page, 'btn-import-vcf').click();
+    await act(page, 'btn-import-vcf');
     await tid(page, 'dialog-import').waitFor();
     await capture(page, watch, 'import-dialog', tag);
     await tid(page, 'dialog-cancel').click();
@@ -86,7 +86,7 @@ async function runCombo(browser, combo, { extra }) {
     await page.waitForSelector('[data-testid="collections-screen"][data-state="ready"]');
     await page.waitForFunction(() => [...document.querySelectorAll('[data-testid="collection-count"]')].every((e) => e.getAttribute('aria-busy') === 'false'), null, { timeout: 30000 });
     await capture(page, watch, 'collections-list', tag);
-    await tid(page, 'btn-new-calendar').click();
+    await act(page, 'btn-new-calendar');
     await page.getByTestId('calendar-form').waitFor();
     await capture(page, watch, 'collection-form-new', tag);
     await tid(page, 'collection-save').click();
@@ -152,7 +152,7 @@ scenarios['run4-cosmetic'] = async (browser) => {
       // (1) the import dialog
       await go(page, listHash('/alice/contacts/'));
       await page.waitForSelector('[data-testid="contacts-screen"][data-state="ready"]');
-      await tid(page, 'btn-import-vcf').click();
+      await act(page, 'btn-import-vcf');
       const dlg = tid(page, 'dialog-import');
       await dlg.waitFor();
       const btn = tid(page, 'btn-choose-file');
@@ -206,7 +206,7 @@ scenarios['run4-cosmetic'] = async (browser) => {
       await go(page, '#/users');
       await page.waitForSelector('[data-testid="account-link"]', { timeout: 20000 });
       const login = await page.evaluate(() => {
-        const a = [...document.querySelectorAll('[data-testid="account-link"]')].find((x) => x.textContent.includes('agent-1'));
+        const a = [...document.querySelectorAll('[data-testid="account-link"]')].find((x) => x.textContent.includes('agent-1'))?.querySelector('.link-login');
         if (!a) return null;
         const lh = parseFloat(getComputedStyle(a).lineHeight) || 20;
         return { h: a.getBoundingClientRect().height, lh, rects: a.getClientRects().length };

@@ -14,6 +14,7 @@
 
 import { clear, fill, h } from '../../ui.js';
 import { isolate } from '../../widgets/avatar.js';
+import { toolbar } from '../../widgets/pagehead.js';
 import { openShareDialog } from '../collections/sharedialog.js';
 import { changeAccessDialog, confirmAdminChange, confirmOwnSpaceOff, deleteAccountDialog, resetPasswordFlow } from './dialogs.js';
 import { dateText, effectiveRows, guardFor, nameOfHref, pathOf, reachableCount } from './model.js';
@@ -326,7 +327,7 @@ export function mountAccount(env, host, login) {
     if (!account) {
       fill(
         body,
-        h('div', { class: 'toolbar' }, tabs('accounts', t)),
+        toolbar({ start: [tabs('accounts', t)] }).el,
         h('section', { class: 'empty', testid: 'account-missing', role: 'alert' }, h('h2', { class: 'section-title' }, t('users.missing')), h('a', { class: 'btn btn--primary', href: '#/users', testid: 'btn-back-users' }, t('nav.users'))),
       );
       env.setLine(t('users.missing'));
@@ -376,7 +377,7 @@ export function mountAccount(env, host, login) {
     const adminBlock = a.type === 'bot' ? h('p', { class: 'field__hint', testid: 'acct-admin-bot' }, t('users.adminBotHint')) : h('div', { class: 'check-block' }, h('div', { class: 'check' }, adminBox, h('label', { for: 'acct-admin-toggle' }, t('users.adminLabel'))), h('p', { class: 'field__hint' }, t('users.adminHint')));
     fill(
       body,
-      h('div', { class: 'toolbar' }, tabs('accounts', t)),
+      toolbar({ start: [tabs('accounts', t)] }).el,
       h(
         'section',
         { class: 'card-section', 'aria-labelledby': 'acct-h' },

@@ -1,20 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// The list pane of the contacts screen: toolbar (book, search, group, Groups, New, Import, Export), the
-// count status, the lettered list, the A-Z index, the windowing buttons and every list state. The toolbar
-// is built once (so the search box keeps its focus); `render(model)` replaces the body.
+// The list pane of the contacts screen: the lettered list (60 px rows, sticky letters), the A-Z index rail, the windowing
+// buttons and every list state (loading skeleton, empty, no book, no access, offline, error). The header, the toolbar and
+// the count live in head.js; `render(model)` replaces the body.
 //
-// Test ids: contacts-book, contacts-search, contacts-group, contacts-count, contact-list, contact-row
-// (data-uid, data-href, data-letter, data-readonly), az-index, az-<L>, az-hash, btn-new-contact, btn-import-vcf,
-// btn-export-book, btn-groups, btn-show-more, btn-show-earlier, contacts-empty, contacts-nobook,
-// contacts-noaccess, contacts-readonly, contacts-no-match, contacts-error, contacts-offline,
-// contacts-notfound, contacts-loading, btn-retry.
+// Test ids: contacts-pane, contact-list, contact-row (data-uid, data-href, data-letter, data-readonly), az-index, az-<L>,
+// az-hash, btn-show-more, btn-show-earlier, contacts-empty, btn-new-contact-empty, btn-import-vcf-empty, contacts-nobook,
+// btn-create-addressbook, contacts-noaccess, contacts-no-match, contacts-error, contacts-offline, contacts-notfound,
+// contacts-loading (skeleton), btn-retry, btn-back-contacts.
 
 import { clear, fill, h } from '../../ui.js';
 import { createAvatar } from '../../widgets/avatar.js';
-import { createAnnouncer } from '../../widgets/timing.js';
 import { fmtNumber, nameOf } from './common.js';
 
 const UID_ATTR = (s) => (s.uid ? s.uid : null);
+const SKELETON_ROWS = 9;
 
 /** The second line of a row: organisation, else first e-mail, else first phone. */
 export function subline(s) {
@@ -24,50 +23,25 @@ export function subline(s) {
 /**
  * @param {object} o
  * @param {Function} o.t @param {Function} o.tp @param {string} o.lang
- * @param {object} o.ops callbacks: onBook(href) onSearch(q) onGroup(key) onNew() onImport() onExport() onJump(letter)
- *        onMore() onEarlier() onRetry() onOpen(summary)
- * @param {{timers?: object, countMs?: number}} [o.deps]
+ * @param {object} o.ops callbacks: onNew() onImport() onJump(letter) onMore() onEarlier() onRetry()
  */
-export function createListPane({ t, tp, lang, ops, deps = {} }) {
-  const timers = deps.timers;
-  const q = h('input', { type: 'search', class: 'input', id: 'contacts-search', testid: 'contacts-search', autocomplete: 'off', spellcheck: 'false', placeholder: t('contacts.searchPlaceholder'), enterkeyhint: 'search' });
-  const searchForm = h('form', { role: 'search', class: 'searchbox', 'aria-label': t('contacts.search'), on: { submit: (e) => e.preventDefault() } }, h('label', { class: 'visually-hidden', for: 'contacts-search' }, t('contacts.search')), q);
-  const bookSel = h('select', { class: 'input input--compact', id: 'contacts-book', testid: 'contacts-book' });
-  const bookField = h('div', { class: 'clist__book', hidden: true }, h('label', { class: 'visually-hidden', for: 'contacts-book' }, t('contacts.book')), bookSel);
-  const groupSel = h('select', { class: 'input input--compact', id: 'contacts-group', testid: 'contacts-group' });
-  const btnGroups = h('a', { class: 'btn btn--small', href: '#/contacts/groups', testid: 'btn-groups' }, t('contacts.groups'));
-  const btnNew = h('button', { type: 'button', class: 'btn btn--primary btn--small', testid: 'btn-new-contact', write: true, on: { click: () => ops.onNew() } }, t('contacts.new'));
-  const btnImport = h('button', { type: 'button', class: 'btn btn--small', testid: 'btn-import-vcf', write: true, on: { click: () => ops.onImport() } }, t('contacts.import'));
-  const btnExport = h('button', { type: 'button', class: 'btn btn--small', testid: 'btn-export-book', on: { click: () => ops.onExport() } }, t('contacts.export'));
-  const row2 = h('div', { class: 'clist__row2' }, h('label', { class: 'visually-hidden', for: 'contacts-group' }, t('contacts.group.label')), groupSel, btnGroups);
-  const row3 = h('div', { class: 'clist__row2' }, btnNew, btnImport, btnExport);
-  const notice = h('p', { class: 'notice', id: 'contacts-readonly-note', role: 'note', testid: 'contacts-readonly', hidden: true }, t('contacts.readonly.text'));
-  const count = h('p', { class: 'muted small', role: 'status', testid: 'contacts-count' });
+export function createListPane({ t, lang, ops }) {
   const list = h('div', { class: 'clist', testid: 'contact-list' });
   const az = h('nav', { class: 'az', 'aria-label': t('contacts.az'), testid: 'az-index' });
   const wrap = h('div', { class: 'clist__wrap' }, list, az);
-  const tools = h('div', { class: 'clist__tools' }, bookField, searchForm, row2, row3, notice, count);
-  const title = h('h1', { class: 'page-title', tabindex: '-1' }, t('contacts.title'));
-  const el = h('section', { class: 'split__list', 'aria-label': t('contacts.listLabel'), testid: 'contacts-pane' }, title, tools, wrap);
-
-  const announcer = createAnnouncer({ apply: (text) => (count.textContent = text), ms: deps.countMs ?? 600, timers });
-  let lastCount = null;
-  q.addEventListener('input', () => ops.onSearch(q.value));
-
-  bookSel.addEventListener('change', () => ops.onBook(bookSel.value));
-  groupSel.addEventListener('change', () => ops.onGroup(groupSel.value));
-
-  function setCount(text, typing) {
-    if (text === lastCount) return;
-    const first = lastCount === null;
-    lastCount = text;
-    // The first text and every text that is not a reaction to typing appear at once; typing is throttled.
-    if (first || !typing) announcer.flush(text);
-    else announcer.push(text);
-  }
+  const el = h('section', { class: 'split__list', 'aria-label': t('contacts.listLabel'), testid: 'contacts-pane' }, wrap);
 
   function stateBox(testid, titleText, text, actions = []) {
-    return h('div', { class: 'state', testid }, h('h2', { class: 'state__title' }, titleText), text ? h('p', { class: 'muted' }, text) : null, actions.length ? h('div', { class: 'state__actions' }, actions) : null);
+    return h('div', { class: 'empty', testid }, h('h2', { class: 'empty__title' }, titleText), text ? h('p', { class: 'empty__text' }, text) : null, actions.length ? h('div', { class: 'empty__actions' }, actions) : null);
+  }
+
+  /** The loading state: rows of the real height, announced as one text. */
+  function skeleton() {
+    const rows = [];
+    for (let i = 0; i < SKELETON_ROWS; i += 1) {
+      rows.push(h('li', { class: 'crow crow--sk', 'aria-hidden': 'true' }, h('span', { class: 'sk sk--circle crow__sk-av' }), h('span', { class: 'crow__text' }, h('span', { class: 'sk sk--title crow__sk-a', 'data-w': String(i % 3) }), h('span', { class: 'sk sk--line crow__sk-b', 'data-w': String((i + 1) % 3) }))));
+    }
+    return h('div', { class: 'clist__sk', testid: 'contacts-loading', role: 'status', 'data-for': 'contacts' }, h('p', { class: 'visually-hidden' }, t('contacts.loading')), h('ul', { class: 'clist__rows' }, rows));
   }
 
   function rowEl(s, model) {
@@ -90,7 +64,7 @@ export function createListPane({ t, tp, lang, ops, deps = {} }) {
         },
         createAvatar({ name, uid: s.uid || s.href, size: 'sm', testid: 'row-avatar' }),
         h('span', { class: 'crow__text' }, h('bdi', { class: 'crow__name' }, name), h('span', { class: 'crow__sub' }, h('bdi', null, subline(s)))),
-        s.readOnly ? h('span', { class: 'tag tag--warn' }, t('contacts.readonlyTag')) : null,
+        s.readOnly ? h('span', { class: 'chip chip--warn' }, t('contacts.readonlyTag')) : null,
       ),
     );
   }
@@ -99,7 +73,7 @@ export function createListPane({ t, tp, lang, ops, deps = {} }) {
     const w = model.win;
     const nodes = [];
     if (w.showEarlier) {
-      nodes.push(h('button', { type: 'button', class: 'btn btn--small', testid: 'btn-show-earlier', on: { click: () => ops.onEarlier(w.showEarlier.from) } }, t('contacts.showEarlier', { count: fmtNumber(lang, w.showEarlier.count), hidden: fmtNumber(lang, w.showEarlier.hidden) })));
+      nodes.push(h('button', { type: 'button', class: 'btn btn--secondary btn--sm clist__more', testid: 'btn-show-earlier', on: { click: () => ops.onEarlier(w.showEarlier.from) } }, t('contacts.showEarlier', { count: fmtNumber(lang, w.showEarlier.count), hidden: fmtNumber(lang, w.showEarlier.hidden) })));
     }
     let letter = null;
     let ul = null;
@@ -112,71 +86,25 @@ export function createListPane({ t, tp, lang, ops, deps = {} }) {
       ul.append(rowEl(s, model));
     }
     if (w.showMore) {
-      nodes.push(h('button', { type: 'button', class: 'btn btn--small', testid: 'btn-show-more', on: { click: () => ops.onMore(w.showMore.nextSize) } }, t('contacts.showMore', { count: fmtNumber(lang, w.showMore.count), hidden: fmtNumber(lang, w.showMore.hidden) })));
+      nodes.push(h('button', { type: 'button', class: 'btn btn--secondary btn--sm clist__more', testid: 'btn-show-more', on: { click: () => ops.onMore(w.showMore.nextSize) } }, t('contacts.showMore', { count: fmtNumber(lang, w.showMore.count), hidden: fmtNumber(lang, w.showMore.hidden) })));
     }
     return nodes;
   }
-
-  function countText(model) {
-    const w = model.win;
-    const total = fmtNumber(lang, model.total);
-    const n = fmtNumber(lang, model.rows.length);
-    const windowed = w.hiddenBefore > 0 || w.hiddenAfter > 0;
-    const range = { from: fmtNumber(lang, w.from), to: fmtNumber(lang, w.to) };
-    if (model.filtered) return windowed ? t('contacts.count.filteredWindow', { n, total, ...range }) : t('contacts.count.filtered', { n, total });
-    return windowed ? t('contacts.count.window', { total, ...range }) : tp('contacts.count', model.total, { n: total });
-  }
-
-  function fillSelect(sel, options, value) {
-    clear(sel);
-    for (const [v, label] of options) sel.append(h('option', { value: v, selected: v === value }, label));
-    sel.value = value;
-  }
-
-  const toolsHidden = (on) => {
-    for (const x of [searchForm, row2, row3, count]) x.hidden = on;
-  };
 
   return {
     el,
     list,
     az,
-    search: q,
-    title,
     /** Draw a model: {status, books, book, readOnly, groups, group, q, total, rows, win, filtered, selectedHref, hashFor, error, canCreateBook}. */
     render(model) {
       const status = model.status;
       el.setAttribute('data-status', status);
-      fillSelect(
-        bookSel,
-        (model.books || []).map((b) => [b.href, b.label || b.displayName || b.name || b.href]),
-        model.book ? model.book.href : '',
-      );
-      bookField.hidden = !((model.books || []).length > 1) || status === 'nobook' || status === 'noaccess';
-      const withTools = status === 'ready' || status === 'loading';
-      toolsHidden(!withTools);
-      if (withTools) {
-        fillSelect(groupSel, [['', t('contacts.group.all')], ...(model.groups || []).map((g) => [g.key, g.name])], model.group || '');
-        if ((model.forceQ || document_activeIsNot(q)) && q.value !== (model.q || '')) q.value = model.q || '';
-        const ro = Boolean(model.readOnly);
-        btnImport.hidden = ro;
-        notice.hidden = !ro;
-        btnNew.hidden = false;
-        if (ro) {
-          btnNew.setAttribute('aria-disabled', 'true');
-          btnNew.setAttribute('aria-describedby', 'contacts-readonly-note');
-        } else {
-          btnNew.removeAttribute('aria-disabled');
-          btnNew.removeAttribute('aria-describedby');
-        }
-        btnExport.hidden = false;
-        btnGroups.hidden = false;
-      } else notice.hidden = true;
-
       clear(az);
       list.removeAttribute('data-count');
+      if (status === 'loading') list.setAttribute('aria-busy', 'true');
+      else list.removeAttribute('aria-busy');
       if (status === 'loading') {
-        fill(list, h('p', { class: 'muted', testid: 'contacts-loading' }, t('contacts.loading')));
+        fill(list, skeleton());
         return;
       }
       if (status === 'nobook') {
@@ -200,7 +128,6 @@ export function createListPane({ t, tp, lang, ops, deps = {} }) {
         return;
       }
       // ready
-      setCount(countText(model), model.typing);
       list.setAttribute('data-count', String(model.rows.length));
       if (model.total === 0) {
         const acts = [];
@@ -212,26 +139,20 @@ export function createListPane({ t, tp, lang, ops, deps = {} }) {
         return;
       }
       if (model.rows.length === 0) {
-        fill(list, h('p', { class: 'empty-inline', testid: 'contacts-no-match' }, t('contacts.nomatch', { q: model.q || '' })));
+        fill(list, h('p', { class: 'clist__none', testid: 'contacts-no-match' }, t('contacts.nomatch', { q: model.q || '' })));
         return;
       }
       fill(list, bodyOf(model));
       for (const e of model.az) {
-        if (!e.present) continue;
+        if (!e.present) {
+          az.append(h('span', { class: 'az__l az__l--off', 'aria-hidden': 'true' }, e.letter));
+          continue;
+        }
         az.append(
           h('button', { type: 'button', class: 'az__l', testid: e.testId, 'aria-label': e.letter === '#' ? t('contacts.az.other') : t('contacts.az.jump', { letter: e.letter }), on: { click: () => ops.onJump(e.letter) } }, e.letter),
         );
       }
     },
-    dispose() {
-      announcer.cancel();
-    },
+    dispose() {},
   };
 }
-
-// The search box keeps what the user typed while it has the focus; the URL is only the saved copy of it.
-function document_activeIsNot(input) {
-  const doc = input.ownerDocument;
-  return !doc || doc.activeElement !== input;
-}
-

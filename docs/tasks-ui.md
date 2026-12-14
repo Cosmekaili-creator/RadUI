@@ -11,16 +11,28 @@ styles in `css/tasks.css`, strings in `i18n/{en,fr}.tasks.js` (keys `tasks.*`). 
 |---|---|
 | `tasks/list.js` | `describeTask` (a record from a parsed task), `matches`/`countFilters` (open, today, overdue, done, all), `compareTasks` (due, priority), `buildTree` (RELATED-TO hierarchy), `makeTaskKeyer` (route key). |
 | `tasks/formmodel.js` | `fromItem`, `toPatch`, `validate`, `newTaskValues`, `toNewFields`, `withZone`, select options. The only place where form values become a model patch. |
-| `views/tasks/screen.js` | `mount` (the list) and `mountTask` (the detail). Loading, states, list toggles, filters, complete. |
+| `views/tasks/screen.js` | `mount` (the list, the HOST of the split template) and `mountTask` (the detail, a hosted child). Loading, states, filters, search, groups, complete. |
+| `views/tasks/head.js` | The page header and the toolbar: filter links with counts, the lists menu (`tasklist-toggle` are menu checkbox items), the sort menu, the search. |
 | `views/tasks/rows.js` | The keyed row tree: rows are inserted, removed and moved one by one; a row whose signature is unchanged is not touched. |
 | `views/tasks/source.js` | Data layer over `ctx.calendars`: the task lists of the account, load on first switch-on, records, lookup by route key, relatives. |
 | `views/tasks/form.js` | The form (new and edit are one form). |
 | `views/tasks/detail.js`, `actions.js`, `common.js` | Detail builder; complete / reopen / delete; hashes, prefs, texts. |
 
+## Layout (redesign R3b, REDESIGN-PLAN D7)
+
+`#/tasks` uses the **split template** shared with contacts: the list pane beside the detail pane. `task` (detail) and
+`task-form` (new, edit) are hosted children (`screens.js` `host: 'tasks', slot: 'pane'`): the shell passes `ctx.child` and the list
+screen mounts it into `task-pane` through `createChildSlot`; the list, its search text, its scroll position and its rows stay. On a
+phone `data-view` (`list`, `detail`, `form`) shows one pane at a time and the header back link (`btn-back`) returns to the list.
+The list's state (`filter`, `sort`, `q`) rides in every address of the pane; while a form is open a change of the state REPLACES the
+address of the same route (the leave guard asks only for real navigations). Open tasks sorted by due date sit under keyed group
+headers (`task-group`, `data-bucket` overdue, today, this week, later, no date); other filters and the priority sort are flat.
+The search (`?q=`, `task-search`, behind `search-toggle` on a phone) matches title, description, categories and list name.
+
 ## Behaviour
 
 - **Merged list.** Every collection that accepts VTODO is a task list (a component set that is unknown counts as
-  accepting). Each has a toggle (`tasklist-toggle`); the choice is the per-login preference `tasks.hidden` (not in the URL).
+  accepting). Each has an item in the Lists menu (`tasklist-bar`, items `tasklist-toggle`, `role=menuitemcheckbox`, `aria-checked`); the choice is the per-login preference `tasks.hidden` (not in the URL).
   A list is fetched the first time it is switched on; hidden lists stay loaded while the screen is open (parents are looked up there).
   Leaving the screen releases the lists.
 - **State in the URL:** `filter=open|today|overdue|done|all` and `sort=due|priority`. An unknown value falls back to `open` / `due`.
@@ -60,12 +72,12 @@ styles in `css/tasks.css`, strings in `i18n/{en,fr}.tasks.js` (keys `tasks.*`). 
 ## Test ids
 
 Screen: `tasks-screen` (`data-state`, `data-sync`, `data-filter`, `data-sort`), `task-filters`, `task-filter-<f>` (+ `-count`),
-`task-sort`, `btn-new-task`, `tasklist-bar`, `tasklist-toggle` (`data-href`), `tasklist-loading`, `tasklist-failed`,
+`task-sort`, `task-search`, `search-toggle`, `task-group`, `task-pane`, `task-pick`, `tasks-loading`, `tasks-new-why`, `btn-show-done`, `detail-menu`, `form-errors-count`, `btn-new-task`, `tasklist-bar`, `tasklist-toggle` (`data-href`), `tasklist-loading`, `tasklist-failed`,
 `tasklist-live`, `tasks-status`, `task-list`, `task-row`, `task-complete`, `task-open`, `task-due`, `task-priority`,
 `task-repeats`, `task-orphan`, `task-context`, `task-subtasks`. States: `tasks-empty` (`btn-new-task-empty`), `tasks-nolist`
 (`btn-create-task-list`), `tasks-readonly`, `tasks-filter-empty`, `tasks-error`, `tasks-offline`, `btn-retry`. Detail:
 `task-screen`, `task-detail`, `task-title`, `task-status`, `task-start`, `task-due`, `task-priority`, `task-percent`,
-`task-categories`, `task-description`, `task-recurrence`, `task-parent`, `task-children`, `task-meta`, `task-readonly`,
+`task-categories`, `task-description`, `task-recurrence`, `task-parent`, `task-parent-link`, `task-children`, `task-child`, `task-meta`, `task-readonly`,
 `task-raw`, `btn-edit-task`, `btn-delete-task`, `btn-back`, `task-notfound`. Form: `task-form-screen`, `task-form`, the
 `field-*` ids above, `form-errors`, `form-error-link`, `form-status`, `task-form-notfound`, `task-form-readonly`,
 `task-form-nolist`.

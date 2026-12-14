@@ -263,6 +263,21 @@ class UsersCheck(unittest.TestCase):
         self.assertEqual(rc, cli.EX_OK)
         self.assertIn("users compared", out)
 
+    def test_check_radicale_fails_when_the_plugin_has_no_guards(self):
+        store = apihelpers.make_store(C.tmp_root(self),
+                                      allow_unchecked_users=True)
+        store.install_initial(C.base_builder().m, probe=False)
+        res = vc.Result("3.9.3", 10, True, "missing")
+        with mock.patch.object(cli.vc, "validate_files", return_value=res):
+            rc, out = self.check(store)
+        self.assertEqual(rc, cli.EX_FAIL)
+        self.assertIn("no request guards", out)
+        res = vc.Result("3.9.3", 10, True, "move=installed create=installed")
+        with mock.patch.object(cli.vc, "validate_files", return_value=res):
+            rc, out = self.check(store)
+        self.assertEqual(rc, cli.EX_OK)
+        self.assertIn("guards move=installed create=installed", out)
+
     def test_check_radicale_passes_when_allowed(self):
         store = apihelpers.make_store(C.tmp_root(self),
                                       allow_unchecked_users=True)

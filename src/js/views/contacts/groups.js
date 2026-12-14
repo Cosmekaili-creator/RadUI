@@ -1,14 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// The groups screens (`#/contacts/groups`, `#/contacts/groups/<key>`). Membership lives only in the group
+// The groups screens (`#/contacts/groups`, `#/contacts/groups/<key>`): the split template, the group list beside the group (its
+// name, format, members). Membership lives only in the group
 // card: adding or removing a member is ONE PUT on that card (writes.putGroupMembers); member cards are never
 // written. Members that cannot be resolved are shown as "unknown" and always passed through unchanged.
 //
-// Test ids: groups-screen, group-list, group-row (data-uid, data-href), btn-new-group, dialog-new-group,
+// Test ids: groups-screen, groups-pane, group-detail-pane, groups-count, groups-readonly, btn-back-contacts, btn-back-groups,
+// group-list, group-row (data-uid, data-href), btn-new-group, dialog-new-group,
 // field-group-name, dialog-create-group, group-detail, field-group-rename, btn-rename-group, group-format-note,
 // member-list, member-row, member-unknown-row, btn-remove-member, btn-add-member, member-picker,
 // field-member-search, member-option, btn-delete-group, dialog-delete-group, dialog-confirm-delete, dialog-cancel.
 
 import { clear, fill, h, openDialog } from '../../ui.js';
+import { icon } from '../../widgets/icons.js';
+import { pageHeader, primary, toolbar } from '../../widgets/pagehead.js';
 import { classify, davErrorKey } from '../../store/errors.js';
 import { addMemberPatch, checkGroupName, memberCandidates, removeMemberPatch, renamePatch } from '../../contacts/groups.js';
 import { confirmDialog } from '../../widgets/dialogs.js';
@@ -28,12 +32,22 @@ export function mount(ctx, deps = {}) {
   const app = ctx.app;
   let { t, tp } = ctx;
   const lang = app.lang || 'en';
-  const root = h('section', { class: 'groups', testid: 'groups-screen', 'data-state': 'loading', 'data-view': ctx.params && ctx.params.key ? 'group' : 'list' });
+  const root = h('div', { class: 'cs cs--groups', testid: 'groups-screen', 'data-state': 'loading', 'data-view': ctx.params && ctx.params.key ? 'group' : 'list' });
   const endLoad = app.readiness ? app.readiness.begin() : () => {};
   let disposed = false;
   let current = ctx;
   let S = { storeCtx: null, pick: null, data: null, status: 'loading', errorText: '' };
   let off = null;
+  const newBtn = primary(t('groups.new'), 'plus', { testid: 'btn-new-group', write: true, onClick: () => newGroupDialog() });
+  const header = pageHeader({ title: t('groups.title'), titleId: 'groups-title', subTestid: 'groups-count', actions: [], back: { href: '#/contacts/groups', label: t('groups.back'), testid: 'btn-back-groups' } });
+  header.subEl.setAttribute('role', 'status');
+  const backEl = header.el.querySelector('.ph__back');
+  const toContacts = h('a', { class: 'btn btn--quiet btn--sm', href: '#/contacts', testid: 'btn-back-contacts' }, icon('arrowleft', { size: 'sm' }), h('span', null, t('groups.backToContacts')));
+  const bar = toolbar({ start: [toContacts] });
+  const note = h('p', { class: 'notice cs__note', role: 'note', testid: 'groups-readonly', hidden: true }, t('contacts.readonly.text'));
+  const listEl = h('section', { class: 'split__list', 'aria-label': t('groups.title'), testid: 'groups-pane' });
+  const detailEl = h('section', { class: 'split__detail', 'aria-label': t('groups.detail'), testid: 'group-detail-pane' });
+  root.append(header.el, bar.el, note, h('div', { class: 'split' }, listEl, detailEl));
   ctx.root.append(root);
 
   const params = () => current.params || {};
@@ -239,51 +253,40 @@ export function mount(ctx, deps = {}) {
   // ------------------------------------------------------------------ rendering
 
   function stateBox(testid, title, text, actions = []) {
-    return h('div', { class: 'state', testid }, h('h2', { class: 'state__title' }, title), text ? h('p', { class: 'muted' }, text) : null, actions.length ? h('div', { class: 'state__actions' }, actions) : null);
+    return h('div', { class: 'empty', testid }, h('h2', { class: 'empty__title' }, title), text ? h('p', { class: 'empty__text' }, text) : null, actions.length ? h('div', { class: 'empty__actions' }, actions) : null);
   }
-  const backToContacts = () => h('a', { class: 'btn btn--small', href: listHash(cleanQuery(linkQuery())), testid: 'btn-back-contacts' }, t('groups.backToContacts'));
 
   function renderList(groups) {
-    const ro = readOnly();
     const sorted = [...groups].sort((a, b) => a.name.localeCompare(b.name, lang, { sensitivity: 'base', numeric: true }));
-    const head = h(
-      'div',
-      { class: 'groups__head' },
-      backToContacts(),
-      ro ? null : h('button', { type: 'button', class: 'btn btn--primary', testid: 'btn-new-group', write: true, on: { click: () => newGroupDialog() } }, t('groups.new')),
-    );
-    const list = sorted.length
-      ? h(
-          'ul',
-          { class: 'rows', testid: 'group-list' },
-          sorted.map((g) =>
-            h(
-              'li',
-              null,
+    const q = cleanQuery(linkQuery());
+    fill(
+      listEl,
+      sorted.length
+        ? h(
+            'ul',
+            { class: 'rows', testid: 'group-list' },
+            sorted.map((g) =>
               h(
-                'a',
-                { class: 'row', href: groupHash(g.key, cleanQuery(linkQuery())), testid: 'group-row', 'data-uid': g.uid || null, 'data-href': g.href, 'data-readonly': g.readOnly ? 'true' : 'false' },
-                h('span', { class: 'row__main' }, h('bdi', { class: 'row__title' }, g.name || t('groups.unnamed')), h('span', { class: 'row__sub' }, tp('groups.members', g.memberCount, { n: fmtNumber(lang, g.memberCount) }))),
-                h('span', { class: 'tag tag--quiet' }, t(`groups.format.${g.form}`)),
+                'li',
+                null,
+                h(
+                  'a',
+                  { class: 'crow', href: groupHash(g.key, q), testid: 'group-row', 'data-uid': g.uid || null, 'data-href': g.href, 'data-readonly': g.readOnly ? 'true' : 'false', 'aria-current': g.key === key() ? 'page' : null },
+                  h('span', { class: 'crow__text' }, h('bdi', { class: 'crow__name' }, g.name || t('groups.unnamed')), h('span', { class: 'crow__sub' }, tp('groups.members', g.memberCount, { n: fmtNumber(lang, g.memberCount) }))),
+                  h('span', { class: 'chip chip--outline' }, t(`groups.format.${g.form}`)),
+                ),
               ),
             ),
-          ),
-        )
-      : stateBox('groups-empty', t('groups.empty.title'), ro ? t('groups.empty.textReadonly') : t('groups.empty.text'));
-    fill(
-      root,
-      h('h1', { class: 'page-title', id: 'groups-title', tabindex: '-1' }, t('groups.title')),
-      head,
-      ro ? h('p', { class: 'notice', role: 'note', testid: 'groups-readonly' }, t('contacts.readonly.text')) : null,
-      h('p', { class: 'muted small', role: 'status', testid: 'groups-count' }, tp('groups.count', groups.length, { n: fmtNumber(lang, groups.length) })),
-      list,
+          )
+        : stateBox('groups-empty', t('groups.empty.title'), readOnly() ? t('groups.empty.textReadonly') : t('groups.empty.text')),
     );
+    header.setSub(tp('groups.count', groups.length, { n: fmtNumber(lang, groups.length) }));
   }
 
   function renderDetail(groups) {
     const g = groups.find((x) => x.key === key());
     if (!g) {
-      fill(root, h('h1', { class: 'page-title', tabindex: '-1' }, t('groups.title')), h('a', { class: 'btn btn--small', href: groupsHash(linkQuery()), testid: 'btn-back-groups' }, t('groups.back')), stateBox('group-notfound', t('groups.notfound.title'), t('groups.notfound.text')));
+      fill(detailEl, stateBox('group-notfound', t('groups.notfound.title'), t('groups.notfound.text')));
       return;
     }
     const ro = readOnly() || g.readOnly;
@@ -296,55 +299,79 @@ export function mount(ctx, deps = {}) {
     const renameInput = h('input', { class: 'input', type: 'text', id: renameId, testid: 'field-group-rename', autocomplete: 'off', maxlength: '1000', disabled: ro });
     renameInput.value = g.name;
     const renameField = buildField({ id: renameId, label: t('groups.name'), control: renameInput });
-    const renameBtn = h('button', { type: 'submit', class: 'btn', testid: 'btn-rename-group', write: true, 'aria-label': t('groups.renameNamed', { name: named }) }, t('groups.rename'));
+    const renameBtn = h('button', { type: 'submit', class: 'btn btn--secondary', testid: 'btn-rename-group', write: true, 'aria-label': t('groups.renameNamed', { name: named }) }, t('groups.rename'));
     const renameForm = h('form', { class: 'inline-form', novalidate: true, on: { submit: (e) => { e.preventDefault(); renameGroup(g, renameInput, renameField, renameBase); } } }, renameField.el, ro ? null : renameBtn);
     const members = g.members.map((m) => {
       if (m.kind === 'contact') {
         const name = nameOf(m.summary, t);
         return h(
           'li',
-          { class: 'row row--static', testid: 'member-row', 'data-uid': m.uid || null },
-          h('a', { class: 'row__main link-plain', href: contactHash(keyer(m.summary), q), testid: 'group-member-link' }, h('bdi', { class: 'row__title' }, name), h('span', { class: 'row__sub' }, h('bdi', null, m.summary.org || m.summary.emails[0] || m.summary.phones[0] || ''))),
-          ro ? null : h('button', { type: 'button', class: 'btn btn--small', testid: 'btn-remove-member', write: true, 'aria-label': t('groups.member.removeNamed', { name: isolate(name), group: named }), on: { click: () => removeMember(g, m) } }, t('groups.member.remove')),
+          { class: 'mrow', testid: 'member-row', 'data-uid': m.uid || null },
+          h('a', { class: 'mrow__main', href: contactHash(keyer(m.summary), q), testid: 'group-member-link' }, h('bdi', { class: 'mrow__title' }, name), h('span', { class: 'mrow__sub' }, h('bdi', null, m.summary.org || m.summary.emails[0] || m.summary.phones[0] || ''))),
+          ro ? null : h('button', { type: 'button', class: 'btn btn--quiet btn--sm', testid: 'btn-remove-member', write: true, 'aria-label': t('groups.member.removeNamed', { name: isolate(name), group: named }), on: { click: () => removeMember(g, m) } }, t('groups.member.remove')),
         );
       }
       return h(
         'li',
-        { class: 'row row--static', testid: 'member-unknown-row', 'data-uri': m.uri.length > 200 ? null : m.uri },
-        h('span', { class: 'row__main' }, h('span', { class: 'row__title' }, t('groups.member.unknown')), h('span', { class: 'row__sub' }, h('bdi', null, m.uri.length > 120 ? `${m.uri.slice(0, 120)}…` : m.uri), ' ', t('groups.member.unknownNote'))),
-        ro ? null : h('button', { type: 'button', class: 'btn btn--small', testid: 'btn-remove-member', write: true, 'aria-label': t('groups.member.removeUnknown', { group: named }), on: { click: () => removeMember(g, m) } }, t('groups.member.remove')),
+        { class: 'mrow', testid: 'member-unknown-row', 'data-uri': m.uri.length > 200 ? null : m.uri },
+        h('span', { class: 'mrow__main' }, h('span', { class: 'mrow__title' }, t('groups.member.unknown')), h('span', { class: 'mrow__sub' }, h('bdi', null, m.uri.length > 120 ? `${m.uri.slice(0, 120)}…` : m.uri), ' ', t('groups.member.unknownNote'))),
+        ro ? null : h('button', { type: 'button', class: 'btn btn--quiet btn--sm', testid: 'btn-remove-member', write: true, 'aria-label': t('groups.member.removeUnknown', { group: named }), on: { click: () => removeMember(g, m) } }, t('groups.member.remove')),
       );
     });
     fill(
-      root,
-      h('h1', { class: 'page-title', id: 'groups-title', tabindex: '-1' }, h('bdi', null, g.name || t('groups.unnamed'))),
-      h('a', { class: 'btn btn--small', href: groupsHash(q), testid: 'btn-back-groups' }, t('groups.back')),
+      detailEl,
       h(
-        'div',
+        'article',
         { class: 'group-detail', testid: 'group-detail', 'data-uid': g.uid || null, 'data-href': g.href, 'data-form': g.form },
-        g.readOnly ? h('p', { class: 'notice notice--warn', role: 'note', testid: 'group-readonly-reason' }, t('contact.readonly.lead'), ' ', t(`contact.readonly.${g.reason}`) !== `contact.readonly.${g.reason}` ? t(`contact.readonly.${g.reason}`) : t('contact.readonly.unknown')) : null,
-        renameForm,
-        h('p', { class: 'meta-line', testid: 'group-format-note' }, t(`groups.formatNote.${g.form}`, { version: g.version })),
-        h('h2', { class: 'section-title' }, tp('groups.members', g.memberCount, { n: fmtNumber(lang, g.memberCount) })),
-        members.length ? h('ul', { class: 'rows', testid: 'member-list' }, members) : h('p', { class: 'muted', testid: 'member-empty' }, t('groups.member.none')),
-        ro ? null : h('button', { type: 'button', class: 'btn btn--primary', testid: 'btn-add-member', write: true, 'aria-label': t('groups.member.addTo', { group: named }), on: { click: () => memberPicker(g) } }, t('groups.member.add')),
-        readOnly() ? null : h('div', { class: 'danger-zone' }, h('button', { type: 'button', class: 'btn btn--danger-quiet', testid: 'btn-delete-group', write: true, 'aria-label': t('groups.deleteNamed', { name: named }), on: { click: () => deleteGroup(g) } }, t('groups.delete'))),
+        h(
+          'div',
+          { class: 'pane-head' },
+          h('h2', { class: 'pane-head__title', id: 'group-name', tabindex: '-1' }, h('bdi', null, g.name || t('groups.unnamed'))),
+          readOnly() ? null : h('button', { type: 'button', class: 'btn btn--secondary btn--sm btn--danger-text', testid: 'btn-delete-group', write: true, 'aria-label': t('groups.deleteNamed', { name: named }), on: { click: () => deleteGroup(g) } }, icon('trash', { size: 'sm' }), h('span', null, t('groups.delete'))),
+        ),
+        h(
+          'div',
+          { class: 'gdetail__body' },
+          g.readOnly ? h('p', { class: 'notice notice--warn', role: 'note', testid: 'group-readonly-reason' }, t('contact.readonly.lead'), ' ', t(`contact.readonly.${g.reason}`) !== `contact.readonly.${g.reason}` ? t(`contact.readonly.${g.reason}`) : t('contact.readonly.unknown')) : null,
+          renameForm,
+          h('p', { class: 'meta-line', testid: 'group-format-note' }, t(`groups.formatNote.${g.form}`, { version: g.version })),
+          h(
+            'div',
+            { class: 'gdetail__members' },
+            h('h3', { class: 'section-title' }, tp('groups.members', g.memberCount, { n: fmtNumber(lang, g.memberCount) })),
+            ro ? null : h('button', { type: 'button', class: 'btn btn--secondary btn--sm', testid: 'btn-add-member', write: true, 'aria-label': t('groups.member.addTo', { group: named }), on: { click: () => memberPicker(g) } }, icon('plus', { size: 'sm' }), h('span', null, t('groups.member.add'))),
+          ),
+          members.length ? h('ul', { class: 'mrows', testid: 'member-list' }, members) : h('p', { class: 'meta-line', testid: 'member-empty' }, t('groups.member.none')),
+        ),
       ),
     );
   }
 
   function renderAll() {
     if (disposed) return;
-    root.setAttribute('data-view', key() ? 'group' : 'list');
+    const viewKey = key();
+    root.setAttribute('data-view', viewKey ? 'group' : 'list');
+    const ro = readOnly();
+    const ready = S.status === 'ready';
+    header.setActions(ready && !ro ? [newBtn] : []);
+    note.hidden = !(ready && ro);
+    backEl.hidden = !viewKey;
+    toContacts.setAttribute('href', listHash(cleanQuery(linkQuery())));
+    backEl.setAttribute('href', groupsHash(linkQuery()));
     if (S.status === 'loading') {
-      fill(root, h('h1', { class: 'page-title' }, t('groups.title')), h('p', { class: 'muted' }, t('contacts.loading')));
-    } else if (S.status === 'ready') {
+      fill(listEl, h('div', { class: 'clist__sk', testid: 'groups-loading', role: 'status' }, h('p', { class: 'visually-hidden' }, t('contacts.loading')), h('ul', { class: 'clist__rows' }, [0, 1, 2, 3].map(() => h('li', { class: 'crow crow--sk', 'aria-hidden': 'true' }, h('span', { class: 'crow__text' }, h('span', { class: 'sk sk--title crow__sk-a' }), h('span', { class: 'sk sk--line crow__sk-b' })))))));
+      clear(detailEl);
+      header.setSub('');
+    } else if (ready) {
       const groups = S.data.groups();
-      if (key()) renderDetail(groups);
-      else renderList(groups);
+      renderList(groups);
+      if (viewKey) renderDetail(groups);
+      else fill(detailEl, h('div', { class: 'cview__pick', testid: 'group-pick' }, icon('users', { size: 'lg' }), h('p', null, t('groups.pick'))));
     } else {
       const map = { nobook: ['contacts-nobook', 'contacts.nobook.title', 'contacts.nobook.text'], noaccess: ['contacts-noaccess', 'contacts.noaccess.title', 'contacts.noaccess.text'], notfound: ['contacts-notfound', 'contacts.notfound.title', 'contacts.notfound.text'], offline: ['contacts-offline', 'contacts.offline.title', 'contacts.offline.text'], error: ['contacts-error', 'contacts.error.title', null] }[S.status];
-      fill(root, h('h1', { class: 'page-title' }, t('groups.title')), stateBox(map[0], t(map[1]), map[2] ? t(map[2]) : S.errorText, [h('a', { class: 'btn', href: '#/contacts', testid: 'btn-back-contacts' }, t('contacts.notfound.back'))]));
+      fill(listEl, stateBox(map[0], t(map[1]), map[2] ? t(map[2]) : S.errorText));
+      clear(detailEl);
+      header.setSub('');
     }
     root.setAttribute('data-state', S.status === 'loading' ? 'loading' : ['ready', 'nobook', 'noaccess'].includes(S.status) ? 'ready' : 'error');
   }
@@ -369,6 +396,8 @@ export function mount(ctx, deps = {}) {
       if (off) off();
       if (S.data) S.data.dispose();
       S.data = createBookData({ storeCtx: S.storeCtx, session: app.session, book: S.pick.book, yieldFn: d.yieldFn });
+      await S.data.store.ready;
+      if (disposed) return;
       if (!S.data.store.loaded) {
         const res = await S.data.store.sync({ reason: 'load' });
         if (disposed) return;
@@ -394,6 +423,7 @@ export function mount(ctx, deps = {}) {
   let loading = load();
 
   return {
+    template: 'split',
     get title() {
       if (S.status === 'ready' && key()) {
         const g = S.data.groups().find((x) => x.key === key());

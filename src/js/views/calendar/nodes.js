@@ -6,17 +6,21 @@
 // state is never colour alone: tentative = dashed edge + "?" + the word in the name, cancelled = strike-through.
 
 import { h, vars } from '../../ui.js';
+import { icon } from '../../widgets/icons.js';
 import { COLOUR_ALLOW, NUMBER_ALLOW, detailHashOf, nodeAttrs, timeText } from './common.js';
 
 const colourVars = (rec) => ({ allow: COLOUR_ALLOW, values: { '--cal': rec.color } });
+const DAY = 86400000;
 
-const chipClass = (rec, ...more) => [
-  'chip',
-  rec.allDay && 'chip--allday',
-  rec.status === 'TENTATIVE' && 'chip--tentative',
-  rec.status === 'CANCELLED' && 'chip--cancelled',
-  rec.virtual && 'chip--birthday',
-  rec.unknownZone && 'chip--unknown',
+// the root class of an event node is `ev` (it used to be `chip`, which is the base pill of css/app.css)
+const evClass = (rec, ...more) => [
+  'ev',
+  rec.allDay && 'ev--allday',
+  rec.allDay && rec.times.endWall - rec.times.startWall > DAY && 'ev--span',
+  rec.status === 'TENTATIVE' && 'ev--tentative',
+  rec.status === 'CANCELLED' && 'ev--cancelled',
+  rec.virtual && 'ev--birthday',
+  rec.unknownZone && 'ev--unknown',
   ...more,
 ];
 
@@ -27,24 +31,35 @@ function marks(rec, t) {
   return [
     rec.status === 'TENTATIVE' ? h('span', { class: 'chip__flag', 'aria-hidden': 'true' }, t('cal.flag.TENTATIVE')) : null,
     rec.unknownZone ? h('span', { class: 'chip__flag', 'aria-hidden': 'true' }, '?') : null,
-    rec.recurring ? h('span', { class: 'chip__repeat', 'aria-hidden': 'true' }, '↻') : null,
+    rec.recurring ? h('span', { class: 'chip__repeat', 'aria-hidden': 'true' }, icon('repeat', { size: 'sm' })) : null,
   ];
 }
 
-/** Month cell chip, all-day chip and compact week/day block. */
-export function buildChip(rec, { t, lang, use24h, block = false, cont = {} }) {
+/**
+ * The event node of every grid: a time-grid block (`block`: title, "start - end", place), a month line (`line`: dot, time,
+ * title) or an all-day bar (title only). `.chip__title` and `.chip__time` (the start time, nothing else) are what scripts read.
+ */
+export function buildChip(rec, { t, lang, use24h, block = false, line = false, cont = {} }) {
   const timed = !rec.allDay;
-  const time = timed && !(cont && cont.contStart) ? timeText(rec.times.startWall, { lang, use24h }) : null;
+  const showTime = timed && !(cont && cont.contStart);
+  const time = showTime ? timeText(rec.times.startWall, { lang, use24h }) : null;
+  const end = showTime && block ? timeText(rec.times.endWall, { lang, use24h }) : null;
   const props = {
-    class: chipClass(rec, block && 'chip--block', cont.contStart && 'chip--cont-start', cont.contEnd && 'chip--cont-end'),
+    class: evClass(rec, block && 'ev--block', line && 'ev--line', cont.contStart && 'ev--cont-start', cont.contEnd && 'ev--cont-end'),
     href: detailHashOf(rec),
     testid: 'event-chip',
     'aria-label': rec.name,
     vars: colourVars(rec),
     ...nodeAttrs(rec),
   };
-  const el = h('a', props, time ? h('span', { class: 'chip__time' }, time) : null, h('span', { class: 'chip__title' }, rec.title), ...marks(rec, t), block && rec.location ? h('span', { class: 'chip__loc' }, rec.location) : null);
-  return el;
+  const title = h('span', { class: 'chip__title' }, rec.title);
+  const timeEl = time ? h('span', { class: 'chip__time' }, time) : null;
+  const lead = rec.virtual ? h('span', { class: 'chip__icon', 'aria-hidden': 'true' }, icon('cake', { size: 'sm' })) : line && timed ? h('span', { class: 'dot', 'aria-hidden': 'true' }) : null;
+  if (block) {
+    const when = timeEl ? h('span', { class: 'chip__when' }, timeEl, h('span', { class: 'chip__end' }, ` – ${end}`), ...marks(rec, t)) : null;
+    return h('a', props, title, when, when ? null : marks(rec, t), rec.location ? h('span', { class: 'chip__loc' }, rec.location) : null);
+  }
+  return h('a', props, lead, timeEl, title, ...marks(rec, t));
 }
 
 /** Position variables of a week/day block or all-day item (numbers only). */
@@ -59,7 +74,7 @@ export function buildDot(rec) {
   return h('span', { class: 'dot', 'aria-hidden': 'true', ...nodeAttrs(rec), vars: colourVars(rec) });
 }
 
-/** Agenda / search / selected-day row. */
+/** Agenda / search / selected-day row: time, calendar bar, title with place or calendar, the calendar name on wide screens. */
 export function buildRow(rec, { t, lang, use24h, day = null }) {
   const times = rec.times;
   const timeCell = rec.allDay
@@ -78,6 +93,7 @@ export function buildRow(rec, { t, lang, use24h, day = null }) {
       ...attrs,
     },
     timeCell,
+    h('span', { class: 'arow__bar', 'aria-hidden': 'true' }),
     h(
       'span',
       { class: 'arow__main' },
@@ -85,11 +101,11 @@ export function buildRow(rec, { t, lang, use24h, day = null }) {
       h(
         'span',
         { class: 'arow__meta' },
-        h('span', { class: 'arow__cal' }, h('span', { class: 'dot', 'aria-hidden': 'true', vars: colourVars(rec) }), rec.calendarName),
-        rec.location ? h('span', null, rec.location) : null,
+        rec.location ? h('span', { class: 'arow__place' }, icon('pin', { size: 'sm' }), rec.location) : h('span', { class: 'arow__calname' }, rec.calendarName),
         rec.recurring ? h('span', { class: 'arow__rec' }, t('cal.repeats')) : null,
         rec.readOnly && !rec.virtual ? h('span', null, t('cal.readOnly')) : null,
       ),
     ),
+    h('span', { class: 'arow__cal', 'aria-hidden': 'true' }, rec.calendarName),
   );
 }

@@ -14,6 +14,7 @@
 
 import { h } from '../ui.js';
 import { fill, identityT, uniqueId } from './fieldkit.js';
+import { icon } from './icons.js';
 
 export const DEFAULT_MAX_ROWS = 50;
 
@@ -194,7 +195,7 @@ export function createRepeatable(o) {
   let refs = new Map();
 
   const list = h('ul', { class: 'repeat__rows', testid: `${kind}-list` });
-  const addBtn = h('button', { type: 'button', class: 'btn btn--small repeat__add', testid: `btn-add-${kind}` }, labels.add);
+  const addBtn = h('button', { type: 'button', class: 'btn btn--small btn--quiet repeat__add', testid: `btn-add-${kind}` }, icon('plus', { size: 'sm' }), h('span', null, labels.add));
   const maxNote = h('p', { class: 'field__hint', hidden: true, testid: `${kind}-max` }, t('widget.rep.max', { max: model.max }));
   const clearBtn = h('button', { type: 'button', class: 'btn btn--small btn--quiet repeat__clearpref', testid: `btn-clear-pref-${kind}`, hidden: true }, t('widget.rep.clearPref'));
   const legend = h('legend', { class: 'section-title' }, labels.legend);
@@ -291,7 +292,7 @@ export function createRepeatable(o) {
       prefBox = h('div', { class: 'check repeat__pref' }, radio, h('label', { for: `${row.key}-${groupId}-pref`, id: `${row.key}-${groupId}-pref-label` }, t('widget.rep.preferred')));
     }
 
-    const removeBtn = h('button', { type: 'button', class: 'btn btn--small repeat__remove', testid: `btn-remove-${kind}`, 'aria-label': fill(labels.remove, { n: index + 1 }), 'data-key': row.key }, t('widget.rep.remove'));
+    const removeBtn = h('button', { type: 'button', class: 'btn btn--small btn--quiet repeat__remove', testid: `btn-remove-${kind}`, 'aria-label': fill(labels.remove, { n: index + 1 }), 'data-key': row.key }, icon('x', { size: 'sm' }), h('span', { class: 'repeat__remove-label' }, t('widget.rep.remove')));
     removeBtn.addEventListener('click', () => removeRow(row.key));
     return h(
       'li',

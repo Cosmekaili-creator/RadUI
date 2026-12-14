@@ -12,8 +12,9 @@ Run one suite per capped run (``make test-e2e E2E_SUITE=<name>`` does):
         -p MemoryMax=2G -p MemorySwapMax=0 -- timeout 600 python3 tests/e2e/run.py --suite <name>
 
 Suites (tests/e2e/scenarios/<name>.mjs): shell, contacts, groups, collections, import-export, conflict, pwa,
-security, perf, agent (tests/e2e/agent/flows.mjs), shots, users (Run 3a), calendar (Run 3b; seeds a Work and a Home
-calendar and a book with three birthdays), tasks (Run 3c; seeds two task lists: nine tasks relative to today in Europe/Paris). Without --suite the shell suite runs. Anything after
+security, perf, cache (M2 local copy; use --www-from dist), agent (tests/e2e/agent/flows.mjs), shots, users (Run 3a), calendar (Run 3b; seeds a Work and a Home
+calendar and a book with three birthdays), tasks (Run 3c; seeds two task lists: nine tasks relative to today in Europe/Paris),
+look (redesign screenshots at 1920x1080 and 390x844, scenario `shell` so far; seeds the calendar and task data). Without --suite the shell suite runs. Anything after
 the suite name is handed to the runner (scenario names to run alone, --fast).
 
 The run copies src/ (or dist/ with --www-from dist or RADUI_E2E_WWW=dist, after `make dist`) into its own run directory, generates the service-worker file list there (never into src/)
@@ -24,6 +25,8 @@ Ports: Radicale 15450 to 15454, backend 15455 to 15459, nginx 18120 to 18129 (fi
     PLAYWRIGHT_BROWSERS_PATH   where the Chromium build lives
     RADICALE_BIN, NGINX_BIN    as for the other harnesses
     RADUI_E2E_KEEP=1           keep the run directory (debugging)
+    E2E_CPU_THROTTLE=4         CDP Emulation.setCPUThrottlingRate on every page (also --cpu-throttle=4; a mid-range phone stand-in).
+                               Timing checks become INFO lines; correctness checks stay (suite `cache` reports long tasks per step)
 Exit status 0 when every scenario passed, 1 otherwise, 3 when memory is short,
 77 when a required program is missing.
 """
@@ -60,10 +63,11 @@ W.WP10_DIR = os.path.join(REPO, ".throwaway", "e2e")
 NGINX_PORTS = range(18120, 18130)
 WWW_FROM = "src"  # "src" or "dist": which tree of the repository is copied and served (--www-from / RADUI_E2E_WWW)
 NGINX_PORT = 18120
+AUTH_CACHE_S = 2   # Radicale cache_successful_logins_expiry in the e2e run (production: 120 s)
 HOST = "example.org"
 MIN_MB = 2000
 SUITES = ("shell", "contacts", "groups", "collections", "import-export", "conflict", "pwa", "security", "perf",
-          "agent", "shots", "users", "calendar", "tasks")
+          "agent", "shots", "users", "calendar", "tasks", "cache", "look")
 
 
 def mem_available_mb():
@@ -163,6 +167,9 @@ class E2EStack(W.WStack):
         # every browser client is 127.0.0.1 for the backend's per-address limiter: raise the limit so
         # the many deliberate wrong passwords of the run do not trip it (the last scenario does, on purpose)
         text += "rate_limit_failures = 40\n"
+        # and the same for the request-rate limiter: all the browser contexts share 127.0.0.1, a 429 on a
+        # directory/grants call would make the share tests flaky (production keeps its limit)
+        text += "requests_per_minute = 0\n"
         with open(self.config_path, "w") as fh:
             fh.write(text)
         os.chmod(self.config_path, 0o600)
@@ -175,6 +182,10 @@ class E2EStack(W.WStack):
         conf["server"]["hosts"] = "127.0.0.1:%d" % self.rport
         conf["storage"] = {"filesystem_folder": os.path.join(self.dir, "collections")}
         conf["auth"]["delay"] = "0"
+        # the production snippet caches successful logins (cache_logins = True, 120 s); a changed password
+        # would keep working for that long, so the run shortens the cache and the tests wait it out
+        assert conf["auth"]["cache_logins"] == "True", dict(conf["auth"])
+        conf["auth"]["cache_successful_logins_expiry"] = str(AUTH_CACHE_S)
         conf["logging"] = {"level": "warning"}
         assert conf["server"].get("max_connections") == "32", dict(conf["server"])
         with open(self.radicale_conf, "w") as fh:
@@ -249,8 +260,24 @@ class E2EStack(W.WStack):
         assert r.status in (201, 204), (path, r.status, r.body[:200])
         return r
 
+    def over_grants(self, owner, name, make):
+        """Run make() (a MKCOL or MKCALENDAR returning the response) at a path that still has grants in the model.
+        The legacy import of the throwaway stack leaves grants on alice/cal-work and alice/contacts, and the rights
+        plugin refuses to create a collection over grants (orphan-grant guard): revoke them, create, restore, as the UI does."""
+        r = self.api("GET", "/grants?owner=" + owner, owner)
+        assert r.status == 200, r.json
+        old = [g for g in r.json if g["collection"] == name]
+        for g in old:
+            assert self.api("PUT", "/grants", owner, {"owner": owner, "collection": name, "grantee": g["grantee"], "level": "none"}).status == 200
+        res = make()
+        if res.status == 201:
+            for g in old:
+                assert self.api("PUT", "/grants", owner, {"owner": owner, "collection": name, "grantee": g["grantee"], "level": g["level"]}).status == 200
+        return res
+
     def mkbook(self, login, name, display):
-        r = self.dav("MKCOL", "/%s/%s/" % (login, name), login, MKCOL_BOOK % display, support.XML_HDR)
+        make = lambda: self.dav("MKCOL", "/%s/%s/" % (login, name), login, MKCOL_BOOK % display, support.XML_HDR)
+        r = self.over_grants(login, name, make) if login == "alice" else make()  # alice is the administrator of the stack
         assert r.status == 201, (name, r.status, r.body[:200])
 
     def seed_book(self, login, name, display, items):
@@ -277,8 +304,8 @@ class E2EStack(W.WStack):
         ics = support.ICS_HDR
         for name, color, uids in (("cal-work", "#1e5e52", ("w1", "w2", "w3")),
                                   ("personal", "#a3321f", ("p1",))):
-            assert s.dav("MKCALENDAR", "/alice/%s/" % name, "alice", MKCAL % (name, color),
-                         support.XML_HDR).status == 201
+            assert s.over_grants("alice", name, lambda: s.dav("MKCALENDAR", "/alice/%s/" % name, "alice", MKCAL % (name, color),
+                                                              support.XML_HDR)).status == 201
             for uid in uids:
                 assert s.put_event("alice", "alice", name, uid, "Event %s" % uid).status == 201
             self.counts["/alice/%s/" % name] = len(uids)
@@ -320,11 +347,31 @@ class E2EStack(W.WStack):
             self.seed_calendar()
         if suite == "tasks":
             self.seed_tasks()
+        if suite == "look":
+            self.seed_calendar()
+            self.seed_tasks()
         if suite == "perf":
             half = G.cards(1000, "3.0", seed=5, photo_percent=5) + G.cards(1000, "4.0", seed=5, photo_percent=5, start=1000)
             n = s.seed_by_file_copy("alice", "perf-book", "Perf book", half)
             self.big["/alice/perf-book/"] = n
+        if suite == "cache":
+            self.seed_cache()
 
+    def seed_cache(self):
+        """Suite `cache` (performance milestone M2): alice gets a calendar of 2,000 synthetic events seeded by FILE COPY
+        (tools/bench/gen-calendar.py, the bench data: fictional, deterministic), plus the task lists and the birthday book
+        of the other suites so that Tasks and Contacts have something to show. bob (made above) keeps his own small
+        calendar. The scenario `warmup` reads the calendar once before anything is timed."""
+        s = self
+        self.seed_tasks()
+        assert s.dav("MKCALENDAR", "/alice/cache-cal/", "alice", MKCAL % ("Cache calendar", "#2a5d8f"),
+                     support.XML_HDR).status == 201
+        folder = os.path.join(self.dir, "collections", "collection-root", "alice", "cache-cal")
+        assert os.path.isdir(folder), folder
+        r = subprocess.run([sys.executable, os.path.join(REPO, "tools", "bench", "gen-calendar.py"), folder, "2000"],
+                           capture_output=True, text=True, timeout=120)
+        assert r.returncode == 0, r.stderr
+        self.counts["/alice/cache-cal/"] = 2000
 
     def seed_calendar(self):
         """Suite `calendar` (Run 3b): two calendars of alice with a weekly series (an override and an EXDATE), a flight
@@ -438,7 +485,7 @@ class E2EStack(W.WStack):
             return {"count": c[href], "kind": kind, "source": source, "writable": writable}
         return {
             "suite": suite,
-            "base": base, "host": HOST, "port": NGINX_PORT, "uiPath": "/ui/",
+            "base": base, "host": HOST, "port": NGINX_PORT, "uiPath": "/ui/", "authCacheS": AUTH_CACHE_S,
             "radicale": "http://127.0.0.1:%d" % self.rport,
             "repo": REPO, "www": self.www, "runDir": self.dir,
             "storage": os.path.join(self.dir, "collections"),
@@ -476,6 +523,8 @@ def parse(argv):
     ap.add_argument("--suite", default="shell", choices=SUITES)
     ap.add_argument("--www-from", choices=("src", "dist"), default=os.environ.get("RADUI_E2E_WWW", "src"),
                     help="serve a copy of src/ (default) or of the built dist/ (run `make dist` first); also RADUI_E2E_WWW")
+    ap.add_argument("--cpu-throttle", default=os.environ.get("E2E_CPU_THROTTLE", ""),
+                    help="CPU slowdown factor for every page (1 to 20, e.g. 4); also E2E_CPU_THROTTLE; empty or 1 = off")
     ap.add_argument("rest", nargs="*", help="handed to the runner: scenario names, --fast")
     return ap.parse_args(argv)
 
@@ -488,6 +537,13 @@ def main(argv=None):
         print("--www-from / RADUI_E2E_WWW must be src or dist", file=sys.stderr)
         return 2
     WWW_FROM = args.www_from
+    try:
+        throttle = float(args.cpu_throttle) if str(args.cpu_throttle).strip() else 1.0
+    except ValueError:
+        throttle = 0.0
+    if not 1.0 <= throttle <= 20.0:
+        print("--cpu-throttle / E2E_CPU_THROTTLE must be a number from 1 to 20", file=sys.stderr)
+        return 2
     if not (NC.find_nginx() and support.RADICALE_BIN):
         print("nginx or Radicale not found", file=sys.stderr)
         return 77
@@ -522,6 +578,7 @@ def main(argv=None):
         env["RADUI_E2E_SPEC"] = spec
         env["RADUI_E2E_SHOTS"] = shots
         env["RADUI_E2E_SUITE"] = suite
+        env["RADUI_E2E_CPU_THROTTLE"] = ("%g" % throttle) if throttle > 1.0 else ""
         p = subprocess.Popen(["node", os.path.join(HERE, "e2e.mjs"), "--suite=" + suite] + args.rest, env=env,
                              start_new_session=True)
         try:

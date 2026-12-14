@@ -7,7 +7,7 @@ import { DavError } from '../../../src/js/dav/http.js';
 import { fire, type, choose } from '../widgets/_dom.mjs';
 import { writeGate } from '../../../src/js/ui.js';
 import { mount } from '../../../src/js/views/contacts/screen.js';
-import { FAMILY, JANE, JOHN, U1, U2, card, flush, names, q, qa, setup, txt } from './contacts-helpers.mjs';
+import { FAMILY, JANE, JOHN, U1, U2, card, doc, flush, names, q, qa, setup, txt } from './contacts-helpers.mjs';
 
 const root = (s) => q(s.main, 'contacts-screen');
 const open = async (s, params = {}, over = {}) => {
@@ -97,7 +97,7 @@ test('read-only grantee: notice, New is aria-disabled and described, no import, 
   assert.equal(nw.getAttribute('aria-disabled'), 'true');
   assert.equal(nw.getAttribute('aria-describedby'), 'contacts-readonly-note');
   assert.equal(q(s.main, 'contacts-readonly-note') || q(s.main, 'contacts-readonly').getAttribute('id'), 'contacts-readonly-note');
-  assert.equal(q(s.main, 'btn-import-vcf').hidden, true);
+  assert.equal(q(s.main, 'btn-import-vcf'), null, 'a read-only book has no Import item in the page menu');
   nw.click();
   assert.equal(s.navs.length, 0, 'a read-only grantee cannot open the new form');
   const ctl = mount(s.ctx({ key: U1 }), s.deps);
@@ -187,6 +187,17 @@ function manyItems(n) {
   }
   return items;
 }
+
+test('an A-Z jump with the new-contact form open keeps the form in the address (the form is never silently dropped)', async () => {
+  const s = await setup({ items: manyItems(620) });
+  const child = { route: { name: 'contact-new', params: {} }, render: (c) => (c.root.append(doc.createElement('span')), { title: 'New', update() {}, canLeave: () => true, snapshot: () => ({}), dispose() {} }) };
+  const ctl = mount(s.ctx({}, { name: 'contact-new', params: {} }, { child }), s.deps);
+  await flush(20);
+  q(s.main, 'az-T').click();
+  assert.equal(s.navs.at(-1).hash, '#/contacts/new?from=T');
+  assert.equal(s.navs.at(-1).opts.replace, true);
+  ctl.dispose();
+});
 
 test('windowed list: 250 rows, "Show N more (M not shown)", A-Z jump and "Show earlier"', async () => {
   const s = await setup({ items: manyItems(620) });
@@ -310,10 +321,10 @@ test('hostile names are text, never markup or links; names are isolated with <bd
   }
 });
 
-test('the controller: wide, title, snapshot of the typed search, dispose clears the screen and the scheduler', async () => {
+test('the controller: split template, title, snapshot of the typed search, dispose clears the screen and the scheduler', async () => {
   const s = await setup();
   const ctl = await open(s);
-  assert.equal(ctl.wide, true);
+  assert.equal(ctl.template, 'split');
   assert.equal(ctl.title, 'Contacts');
   type(q(s.main, 'contacts-search'), 'ja');
   assert.deepEqual(ctl.snapshot(), { q: 'ja' });
@@ -410,4 +421,39 @@ test('minor 9: "Choose a contact" appears only when there is something to choose
   s = await setup({ level: null, ownSpace: false });
   await open(s);
   assert.equal(q(s.main, 'contact-pick'), null);
+});
+
+test('the screen root carries data-load and data-fresh', async () => {
+  const s = await setup();
+  await open(s);
+  assert.equal(root(s).getAttribute('data-load'), 'ready');
+  assert.equal(root(s).getAttribute('data-fresh'), 'fresh');
+});
+
+test('Copy card: writes the card text through navigator.clipboard and says so', async () => {
+  const s = await setup();
+  const written = [];
+  const ctl = mount(s.ctx({ key: U1 }), { ...s.deps, win: { navigator: { clipboard: { writeText: async (x) => written.push(x) } } } });
+  await flush(20);
+  q(s.main, 'contact-copy-card').click();
+  await flush(10);
+  assert.equal(written.length, 1);
+  assert.match(written[0], /^Jane Doe\n/);
+  assert.equal(q(doc.body, 'dialog-copy-card'), null, 'no fallback dialog when copying worked');
+  ctl.dispose();
+});
+
+test('Copy card: without clipboard access (or when it refuses) a dialog shows the text selected', async () => {
+  for (const win of [{}, { navigator: { clipboard: { writeText: async () => { throw new Error('denied'); } } } }]) {
+    const s = await setup();
+    const ctl = mount(s.ctx({ key: U1 }), { ...s.deps, win });
+    await flush(20);
+    q(s.main, 'contact-copy-card').click();
+    await flush(10);
+    const dlg = q(doc.body, 'dialog-copy-card');
+    assert.ok(dlg, 'the fallback dialog is open');
+    assert.match(q(dlg, 'copy-card-text').value, /^Jane Doe\n/);
+    q(dlg, 'dialog-ok').click();
+    ctl.dispose();
+  }
 });

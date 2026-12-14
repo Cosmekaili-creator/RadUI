@@ -70,3 +70,28 @@ test('every store module carries the SPDX header and no hard-coded host or path'
     assert.doesNotMatch(text, /\/home\/|innerHTML|insertAdjacentHTML|eval\(|new Function/, f);
   }
 });
+
+test('lifecycle: only the store layer drops stores or forgets calendars (screens acquire and release, never drop)', () => {
+  const bad = [];
+  for (const f of files(path.join(SRC, 'views')).concat(files(path.join(SRC, 'widgets')), files(path.join(SRC, 'calendar')), files(path.join(SRC, 'tasks')), files(path.join(SRC, 'contacts')))) {
+    const src = readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
+    if (/\bstores\s*\.\s*drop\s*\(/.test(src) || /\b(?:cals|calendars)\s*\.\s*forget\s*\(/.test(src)) bad.push(path.relative(SRC, f));
+  }
+  assert.deepEqual(bad, []);
+});
+
+test('IndexedDB: only store/persist-idb.js stores data in it; the cache policy lists and deletes names through the window; nothing imports persist-idb.js statically', () => {
+  const bad = [];
+  for (const f of files(SRC)) {
+    const rel = path.relative(SRC, f).split(path.sep).join('/');
+    const text = readFileSync(f, 'utf8');
+    if (/\bindexedDB\b/.test(text.replace(/\/\/.*$/gm, '').replace(/\/\*[\s\S]*?\*\//g, '')) && !['store/persist-idb.js', 'cachepolicy.js'].includes(rel)) bad.push(`${rel}: indexedDB`);
+    // persist-idb.js is loaded by dynamic import only (the first screen does not pay for it)
+    if (/^\s*(?:import|export)\b[^;]*\bfrom\s*['"][^'"]*persist-idb\.js['"]/m.test(text)) bad.push(`${rel}: static import of persist-idb.js`);
+  }
+  assert.deepEqual(bad, []);
+});
+
+test('the service worker file never mentions IndexedDB (only the page writes the local copy)', () => {
+  assert.equal(/indexedDB/i.test(readFileSync(path.join(SRC, '..', 'sw.js'), 'utf8')), false);
+});

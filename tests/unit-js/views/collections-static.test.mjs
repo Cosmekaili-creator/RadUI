@@ -126,7 +126,7 @@ test('every reason code the import can report has its own text', () => {
 test('the test ids of the plan are in the sources', () => {
   const ids = [
     'collections-screen', 'collection-list-own', 'collection-list-shared', 'collection-row', 'collection-name', 'collection-type', 'collection-count', 'collection-desc', 'coll-owner', 'coll-readonly', 'shared-with', 'collection-tech',
-    'btn-open-collection', 'btn-edit-collection', 'btn-import', 'btn-export', 'btn-delete-collection', 'btn-new-calendar', 'btn-new-addressbook', 'own-space-disabled', 'collections-empty', 'collections-error',
+    'btn-open-collection', 'btn-edit-collection', 'btn-import', 'btn-export', 'btn-delete-collection', 'btn-new-calendar', 'btn-new-tasklist', 'btn-new-addressbook', 'btn-new-collection', 'collection-swatch', 'row-menu', 'dialog-collection-tech', 'collection-href', 'collection-ctag', 'collection-sync-token', 'collections-search', 'search-toggle', 'collections-nomatch', 'collections-filters', 'coll-readwrite', 'own-space-disabled', 'collections-empty', 'collections-error',
     'calendar-form', 'addressbook-form', 'field-coll-name', 'field-coll-slug', 'field-coll-desc', 'field-color', 'field-color-custom', 'field-components', 'private-notice', 'collection-save', 'collection-cancel',
     'dialog-delete-collection', 'delete-count', 'delete-shared', 'btn-export-first', 'field-confirm-name', 'dialog-confirm-delete',
     'dialog-import', 'field-import-target', 'field-import-file', 'import-preview', 'import-row', 'import-policy', 'policy-skip', 'policy-replace', 'policy-keep', 'import-summary', 'dialog-import-confirm', 'import-progress', 'btn-import-cancel', 'import-report', 'import-report-row',

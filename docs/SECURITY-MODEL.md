@@ -59,7 +59,14 @@ The backend has **no secret of its own**: no token, no API key, no credential st
 authenticates each request by forwarding the caller's `Authorization` header to Radicale
 (`PROPFIND /`, 207 means authenticated), then checks that the login is an enabled account in its
 model (and an admin, for admin endpoints). There is no second password database. A disabled
-account, a changed password or a removed admin acts on the next request: nothing is cached.
+account is refused by the API on the next request and loses every collection rule on the next
+request; a removed admin loses the admin endpoints on the next request. The backend caches nothing,
+but Radicale may (`cache_logins`, recommended 120 s, failed logins not cached): for up to that time
+after its last full password check Radicale may still **authenticate** a login whose password was
+changed (the old password) or whose account was disabled. A disabled account then reaches only the root
+listing (rule `g010-root`), no collection; an old password reaches whatever its account could reach, on
+DAV and on the API alike, until the cache entry expires. The new password works at once. See
+"Known trade-offs" in `SECURITY.md`.
 
 ## Threats and what answers them
 
@@ -78,6 +85,7 @@ account, a changed password or a removed admin acts on the next request: nothing
 | 11 | Exhausting Radicale's connection slots (`max_connections`; the template default is 8, the measured recommendation is 32, see [testing.md](testing.md)) | nginx rate limiting on the API; the fail2ban jail; each failed request holds a slot for about a second | The Radicale location (`/`) has no rate limit in the template: a flood of anonymous requests can still queue legitimate clients. Add a `limit_req` there if this matters, with a rate that does not break syncing clients |
 | 12 | Other local users reading secrets | State directory 0700; managed files 0640 with the Radicale group; configuration 0640 root:radui and refused by the backend if group- or world-writable; the plugin's temporary copy lives in Radicale's `PrivateTmp` | Radicale's own user can read the hashes in `users` (it has to) |
 | 13 | A Radicale upgrade silently changing the internals the plugin uses | Tested-version policy; a WARNING outside the tested range; incompatible internals make the file "unusable" and the plugin fails closed; `radui-admin-cli check-radicale` before the restart; see [upgrading-radicale.md](upgrading-radicale.md) | A change that keeps the same interfaces but different behaviour is only caught by the test suite |
+| 14 | Grants outliving or following a collection: `MOVE` (rename) of a collection, which Radicale 3.9.3 newly implements, and deletion of a collection over DAV by a client that does not revoke its grants first | **Collection paths are fixed.** Grants are keyed `owner/collection` and the rules give a grantee `w` on that path; Radicale cannot tell "write" from "create", so after a DAV delete the old grantee could `MKCALENDAR`/`MKCOL` (or PUT a whole collection) at the path, and an owner re-creating the name would silently re-share the new content with the old grantees. The plugin therefore (a) answers `MOVE` of a collection with 405 after Radicale's own checks (403 without `D` on the source), the source stays where it is (item `MOVE` is unchanged), and (b) answers `MKCALENDAR`, `MKCOL` and `PUT` of a whole collection (which needs `O`, so owners and administrators; grant patterns are exact `owner/collection` paths, so PUTs of items never match) with 403 while any grant rule of the active rights covers the target path. The guard only speaks to callers Radicale would let write at the path (`w` or `W`); everybody else gets Radicale's standard answer, so it cannot be used to probe for grants. A grant to a disabled or admin grantee is written as a rule with empty letters so the guard still sees it. Radicale's `[sharing]` feature is unsupported (the guards check paths before any sharing mapping); the plugin logs a WARNING at startup if it is enabled The refusal is lifted by revoking the grants (API `PUT /grants` with level `none`, UI, or the owner's create flow, which revokes first). Chosen over a backend reconciliation because it needs no storage access from the backend and no state of its own, applies to every client, and closes the gap in the request that would exploit it. Both guards fail closed at startup if Radicale's internals changed | A collection deleted over DAV leaves its grants in the model until someone revokes them (the app's delete flow does; an outside client does not); they grant nothing on a missing path, and block re-creation of that name until revoked. The guards run in the Radicale process: with `[rights] type = from_file` (the documented fallback) they are not loaded, so rename and orphan-grant re-creation work again until the plugin is back |
 
 ## Stale `rights.lkg`: fail-static, with self-heal and an alert
 
@@ -172,8 +180,12 @@ An attacker has the password of `agent-1`, an ordinary account of type `bot`.
   collections inside a collection that was shared with it.
 * Items they delete or change are not recoverable by RadUI. Back up the collections.
 * **Response:** an admin disables the account or resets its password (`PATCH accounts/agent-1` with
-  `disabled: true`, or `POST accounts/agent-1/password`). Both take effect on the next request, with
-  no restart, and the API confirms `active: true` once Radicale runs the new generation. Then
+  `disabled: true`, or `POST accounts/agent-1/password`). The API and the rights plugin act on the next
+  request, with no restart, and the API confirms `active: true` once Radicale runs the new generation.
+  Radicale's login cache (120 s in the recommended setup) can still authenticate the old password for up
+  to that time after its last full check: a disabled account reaches no collection meanwhile (root
+  listing only), a reset password's old value works until the entry expires. To cut a stolen credential
+  at once, disable the account AND wait out the cache (or restart Radicale, which empties it). Then
   review the audit log, Radicale's logs, and `GET effective/agent-1` to bound what was reachable.
 * **Detection:** failed logins appear in Radicale's journal (with the client address nginx saw) and
   in the backend audit log as `auth.failed`; successful logins are not logged at WARNING level.
@@ -255,13 +267,31 @@ the simpler, unanchored filter *is* fooled.
 * There is no log shipping, alerting or retention policy in RadUI: use your journal and log
   rotation settings.
 
+## Data at rest in the browser ("Stay signed in")
+
+With "Stay signed in" ticked, the credential header is kept in `localStorage` and, since the local-copy milestone, so is a
+copy of the signed-in account's calendars, tasks and contacts in IndexedDB (`radui-cache-*`, see `docs/store.md`). Without
+"stay" nothing is stored beyond the tab: no copy is made and none is read. Rules:
+
+* **The copy exists only while the remembered credential exists.** It is deleted on sign-out, on session expiry, when a
+  different login becomes the remembered one, when another tab signs in without "stay" (the storage event), at boot when no
+  credential is remembered, from Settings ("Clear data stored on this device") and, best effort, by the recovery worker.
+* **What is stored:** the item texts and ETags as the server sent them, the sync tokens, the access list, text scans. It is
+  not encrypted: anyone who can read the browser profile or run script on the origin can read it, exactly as they can the
+  stored credential. The login note on the sign-in screen says so ("shared or public device").
+* **The database name is a hash of the login and the server path**, unsalted: it identifies which login a copy belongs to
+  only to someone who can already guess that login. It leaks nothing else.
+* **The service worker never serves or stores DAV data.** The copy is read by the page only, after sign-in.
+* The server still decides every write (ETags, rights): a stale or tampered copy can show wrong data until the next sync
+  but cannot write anything the account may not write.
+
 ## Not guaranteed
 
 * Security of Radicale itself, of nginx, of the kernel and of TLS configuration beyond what the
   templates set.
 * Protection against an attacker with root on the host, or with the Radicale or backend account.
 * Confidentiality of a credential that is typed into a compromised browser or device, or stored by
-  "stay signed in" on a shared device.
+  "stay signed in" on a shared device (the same holds for the local data copy that option enables).
 * Calendar and contact **content** safety: items are stored and displayed as sent by clients; only
   the app's own rendering is defended (text only, strict CSP).
 * Availability: a restart of Radicale is needed once at cutover and after Radicale upgrades.

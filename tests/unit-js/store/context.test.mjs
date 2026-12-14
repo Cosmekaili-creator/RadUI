@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { createSession } from '../../../src/js/session.js';
 import { createActivityLog, createFeedback, createWriteGate } from '../../../src/js/ui.js';
 import { createStoreContext } from '../../../src/js/store/index.js';
+import { DavError } from '../../../src/js/dav/http.js';
 import { COLL, FakeApi, FakeServer, card, createClock, fakeDoc, fakeStorage, fakeTarget, model, tick } from './_helpers.mjs';
 
 function build() {
@@ -145,4 +146,87 @@ test('minor 12 through the context: the sleep of a disposed session rejects inst
 
 test('createStoreContext needs a session', () => {
   assert.throws(() => createStoreContext({}), TypeError);
+});
+
+// ------------------------------------------------------------------ the access-drop rule (M1)
+// Resident stores are dropped only after a refetch that ran WITHOUT any error, for hrefs that are neither listed nor
+// reported as 'unavailable'. A blip in the backend or the listing never empties the caches.
+
+function buildDrop() {
+  const b = build();
+  const own = { href: COLL, kind: 'addressbook', name: 'book', displayName: 'Book', components: ['VCARD'], etag: '"c"', ctag: '"c"' };
+  const state = { own: [own] };
+  b.server.client.listCollections = async () => {
+    if (state.listFail) throw state.listFail;
+    return state.own;
+  };
+  b.state = state;
+  b.store = b.ctx.stores.open({ href: COLL, kind: 'addressbook' });
+  return b;
+}
+const dropped = (b) => b.ctx.stores.get(COLL) === null;
+
+test('access-drop: a clean refetch that no longer lists the collection drops its store', async () => {
+  const b = buildDrop();
+  await b.ctx.access.refetch({ reason: 'test' });
+  assert.equal(dropped(b), false, 'listed: kept');
+  b.state.own = [];
+  const r = await b.ctx.access.refetch({ reason: 'test' });
+  assert.equal(r.ok && !r.error && !r.apiError && !r.meError, true);
+  assert.equal(dropped(b), true);
+  assert.equal(b.store.disposed, true);
+});
+
+test('access-drop: an API error (grants unavailable) drops nothing', async () => {
+  const b = buildDrop();
+  await b.ctx.access.refetch({ reason: 'test' });
+  b.state.own = [];
+  b.api.fail('meAccess', new Error('backend down'));
+  const r = await b.ctx.access.refetch({ reason: 'test' });
+  assert.ok(r.apiError, 'the refetch reports the API error');
+  assert.equal(dropped(b), false);
+});
+
+test('access-drop: a failed own listing drops nothing', async () => {
+  const b = buildDrop();
+  await b.ctx.access.refetch({ reason: 'test' });
+  b.state.listFail = new Error('listing failed');
+  const r = await b.ctx.access.refetch({ reason: 'test' });
+  assert.ok(r.error);
+  assert.equal(dropped(b), false);
+});
+
+test('access-drop: a failed /me call drops nothing', async () => {
+  const b = buildDrop();
+  await b.ctx.access.refetch({ reason: 'test' });
+  b.state.own = [];
+  b.api.fail('me', new Error('me down'));
+  const r = await b.ctx.access.refetch({ reason: 'test' });
+  assert.ok(r.meError || !r.ok || r.error || r.apiError);
+  assert.equal(dropped(b), false);
+});
+
+test('access-drop: a collection reported as unavailable (its entry failed to load) keeps its store', async () => {
+  const b = buildDrop();
+  const shared = '/bob/shared-book/';
+  const sharedStore = b.ctx.stores.open({ href: shared, kind: 'addressbook' });
+  b.api.accessGrants = [{ owner: 'bob', collection: 'shared-book', level: 'read', href: shared }];
+  const orig = b.server.client.getCollection;
+  b.server.client.getCollection = async (href) => {
+    if (href === shared) throw new DavError('server', { status: 500 });
+    return orig(href);
+  };
+  const r = await b.ctx.access.refetch({ reason: 'test' });
+  assert.ok(r.ok);
+  assert.equal(b.ctx.stores.get(shared), sharedStore, 'a 500 on its entry means unavailable, not gone');
+  assert.equal(sharedStore.disposed, false);
+});
+
+test('access-drop: a stale grant that the server says no longer exists drops that store only', async () => {
+  const b = buildDrop();
+  const shared = '/bob/gone-book/';
+  const sharedStore = b.ctx.stores.open({ href: shared, kind: 'addressbook' });
+  await b.ctx.access.refetch({ reason: 'test' });
+  assert.equal(sharedStore.disposed, true, 'not listed any more after a clean refetch');
+  assert.equal(b.store.disposed, false);
 });

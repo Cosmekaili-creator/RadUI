@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// deploy/sw-selfdestruct.js in a node:vm sandbox: skip waiting, delete radui-shell-* caches only,
-// unregister, reload the controlled windows.
+// deploy/sw-selfdestruct.js in a node:vm sandbox: skip waiting, delete radui-shell-* caches only, delete the radui-cache-*
+// data databases (best effort), unregister, reload the controlled windows.
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -12,9 +12,9 @@ import { fileURLToPath } from 'node:url';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SOURCE = fs.readFileSync(path.join(HERE, '..', '..', '..', 'deploy', 'sw-selfdestruct.js'), 'utf8');
 
-function load({ cacheNames = [], clientList = [] } = {}) {
+function load({ cacheNames = [], clientList = [], databases = undefined } = {}) {
   const handlers = {};
-  const calls = { skipWaiting: 0, unregistered: 0, deleted: [], navigated: [] };
+  const calls = { skipWaiting: 0, unregistered: 0, deleted: [], navigated: [], dbDeleted: [] };
   const self = {
     addEventListener: (type, fn) => {
       handlers[type] = fn;
@@ -47,7 +47,19 @@ function load({ cacheNames = [], clientList = [] } = {}) {
       return true;
     },
   };
-  vm.runInNewContext(SOURCE, { self, caches });
+  const indexedDB =
+    databases === undefined
+      ? undefined
+      : {
+          ...(databases === null ? {} : { databases: async () => databases.map((name) => ({ name, version: 1 })) }),
+          deleteDatabase: (name) => {
+            calls.dbDeleted.push(name);
+            const req = {};
+            queueMicrotask(() => req.onsuccess && req.onsuccess());
+            return req;
+          },
+        };
+  vm.runInNewContext(SOURCE, { self, caches, ...(indexedDB ? { indexedDB } : {}) });
   const run = async (type) => {
     const waits = [];
     handlers[type]({ waitUntil: (p) => waits.push(p) });
@@ -83,4 +95,21 @@ test('activate works with no caches and no windows', async () => {
   await w.run('activate');
   assert.equal(w.calls.unregistered, 1);
   assert.deepEqual(w.calls.deleted, []);
+});
+
+test('activate deletes the radui-cache-* data databases and nothing else in IndexedDB', async () => {
+  const w = load({ databases: ['radui-cache-0123456789abcdef0123456789abcdef', 'someone-elses-db', 'radui-cache-fedcba9876543210fedcba9876543210'] });
+  await w.run('activate');
+  assert.deepEqual(w.calls.dbDeleted, ['radui-cache-0123456789abcdef0123456789abcdef', 'radui-cache-fedcba9876543210fedcba9876543210']);
+  assert.equal(w.calls.unregistered, 1);
+});
+
+test('without indexedDB.databases() (older engines) the worker still unregisters: the deletion is best effort', async () => {
+  const w = load({ databases: null });
+  await w.run('activate');
+  assert.deepEqual(w.calls.dbDeleted, []);
+  assert.equal(w.calls.unregistered, 1);
+  const none = load();
+  await none.run('activate');
+  assert.equal(none.calls.unregistered, 1);
 });

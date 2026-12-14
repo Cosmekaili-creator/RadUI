@@ -9,7 +9,7 @@
 //                                              it survives navigation until dismissed
 //   reporter.text(key, params)                 translated text only
 
-export const OPS = Object.freeze(['create', 'update', 'delete', 'import', 'export', 'mkcalendar', 'mkcol', 'proppatch', 'sync', 'conflict', 'verify', 'revoke', 'account', 'grant', 'password', 'split', 'truncate', 'move', 'complete', 'reopen']);
+export const OPS = Object.freeze(['create', 'update', 'delete', 'import', 'export', 'mkcalendar', 'mkcol', 'proppatch', 'sync', 'conflict', 'verify', 'revoke', 'account', 'grant', 'password', 'split', 'truncate', 'move', 'complete', 'reopen', 'cache']);
 
 export function createReporter({ activity = null, feedback = null, t = null } = {}) {
   let translate = typeof t === 'function' ? t : null;

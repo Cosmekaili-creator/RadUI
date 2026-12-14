@@ -5,7 +5,7 @@
 // to other hosts (route interception, every one is aborted and counted), payloads shown literally, no javascript:
 // links, photos not rendered unless valid. Hostile payloads point at documentation hosts only.
 import {
-  HOST, UI, api, assertClean, check, dav, davGet, davPut, go, info, makeBook, openPage, pageChecks, ready, shot, signIn, sleep, spec, tid, uniq,
+  HOST, UI, api, assertClean, check, dav, davGet, davPut, go, info, makeBook, openPage, pageChecks, ready, shot, signIn, sleep, spec, tid, uniq, act,
 } from '../lib/common.mjs';
 import { BAD_BASE64_CARD, HOSTILE_BOOK, HOSTILE_CAL, OUTSIDE_HOST, bigPhotoCard, cardFile, cardText, cardUid, CARDS } from '../hostile/cards.mjs';
 import { detailHash, editHash, enc, listHash, openBook } from '../lib/ui.mjs';
@@ -123,7 +123,7 @@ scenarios['export-hostile'] = async (browser) => {
     await signIn(page, 'alice');
     await go(page, detailHash(book, cardUid(c)));
     await page.getByTestId('contact-detail').waitFor();
-    const [dl] = await Promise.all([page.waitForEvent('download'), tid(page, 'btn-export-contact').click()]);
+    const [dl] = await Promise.all([page.waitForEvent('download'), act(page, 'btn-export-contact')]);
     const name = dl.suggestedFilename();
     check(/^[\w.-]+\.vcf$/.test(name) && !/[<>"'\\/:]/.test(name), 'the download file name is made safe (no markup or path characters)', name);
     check(blocked.length === 0 && watch.dialogs.length === 0, 'nothing left the stack and no dialog was raised');
@@ -180,7 +180,7 @@ scenarios.collections = async (browser) => {
     const rowC = page.locator(`[data-testid="collection-row"][data-href="/alice/${slugC}/"]`);
     check((await rowB.getByTestId('collection-name').textContent()).trim() === HOSTILE_BOOK.name && (await rowB.getByTestId('collection-desc').textContent()) === HOSTILE_BOOK.desc, 'the address book name and description are shown literally');
     check((await rowC.getByTestId('collection-name').textContent()).trim() === HOSTILE_CAL.name && (await rowC.getByTestId('collection-desc').textContent()) === HOSTILE_CAL.desc, 'the calendar name and description are shown literally');
-    const sw = await rowC.locator('.crow__swatch').evaluate((e) => ({ style: e.getAttribute('style'), cal: e.style.getPropertyValue('--cal'), bg: getComputedStyle(e).backgroundImage }));
+    const sw = await rowC.getByTestId('collection-swatch').evaluate((e) => ({ style: e.getAttribute('style'), cal: e.style.getPropertyValue('--cal'), bg: getComputedStyle(e).backgroundImage }));
     check(!/url\(|attacker/i.test(sw.style || '') && sw.cal === '' && sw.bg === 'none', 'the hostile colour "red;background:url(...)" is not applied: no --cal, no style with a url(), no background image', JSON.stringify(sw));
     let p = await probe(page);
     check(p.xss === null && p.scripts === (await probe(page)).scripts && p.frames === 0 && p.handlers === 0 && p.badLinks.length === 0, 'nothing ran: window.__xss is unset, no injected script, frame, handler or javascript: link');
@@ -188,14 +188,14 @@ scenarios.collections = async (browser) => {
     await shot(page, 'security-collections-desktop-light-en');
     await pageChecks(page, watch, 'hostile collections');
     // the edit form and the delete dialog with the typed name
-    await rowC.getByTestId('btn-edit-collection').click();
+    await act(rowC, 'btn-edit-collection');
     await page.getByTestId('calendar-form').waitFor();
     check(await tid(page, 'field-coll-name').inputValue() === HOSTILE_CAL.name && await tid(page, 'field-coll-desc').inputValue() === HOSTILE_CAL.desc, 'the edit form holds the hostile name and description as plain text');
     check(await tid(page, 'field-color-custom').inputValue() === '' && (await page.locator('[data-testid^="colour-"]:checked').count()) === 0, 'the hostile colour is not offered as an editable value');
     await shot(page, 'security-collection-edit-desktop-light-en');
     await tid(page, 'collection-cancel').click();
     await page.waitForSelector('[data-testid="collections-screen"][data-state="ready"]');
-    await rowB.getByTestId('btn-delete-collection').click();
+    await act(rowB, 'btn-delete-collection');
     await tid(page, 'dialog-delete-collection').waitFor();
     await page.waitForFunction(() => document.querySelector('[data-testid="delete-count"]')?.dataset.count !== '', null, { timeout: 15000 });
     const dlgText = await tid(page, 'dialog-delete-collection').textContent();

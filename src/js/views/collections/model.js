@@ -137,6 +137,15 @@ export function typeOf(c) {
   return 'events';
 }
 
+/** The type filters of the list: everything, calendars (events, or events and tasks), task lists (tasks only), address books. */
+export const FILTERS = Object.freeze(['all', 'calendar', 'tasks', 'addressbook']);
+export const parseFilter = (v) => (FILTERS.includes(v) ? v : 'all');
+/** Which filter a collection belongs to: 'calendar' | 'tasks' | 'addressbook'. */
+export function filterKeyOf(c) {
+  const ty = typeOf(c);
+  return ty === 'addressbook' ? 'addressbook' : ty === 'tasks' ? 'tasks' : 'calendar';
+}
+
 /** Lower-case component list for `data-components`: 'vevent,vtodo', 'vcard'. */
 export function componentsAttr(c) {
   const comps = Array.isArray(c && c.components) && c.components.length ? c.components : c && c.kind === 'addressbook' ? ['VCARD'] : ['VEVENT', 'VTODO'];

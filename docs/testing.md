@@ -10,7 +10,7 @@ git-ignored `.throwaway/`). Nothing touches a system service. Names (`alice`, `b
 | `make test` | unit tests (Python, Node), repository checks (`tools/spdx.py`, `tools/hardcode-check.py`, `tools/pii-check.py`) | Python 3.11+, Node 20 | none |
 | `make test-integration` | `backend/tests/integration/`: lifecycle, robustness, the S3 letter matrix, health, shapes, `max_connections` | Radicale, `bcrypt` | Radicale 15290 to 15296 and 15320 to 15329, backend 15297 to 15299 and 15330 to 15339 |
 | `make test-security` | `tests/security/`: negative-security suite | same | 15320 to 15339 |
-| `make test-e2e E2E_SUITE=<name>` | `tests/e2e/`: one suite (`shell`, `contacts`, `groups`, `collections`, `import-export`, `conflict`, `pwa`, `security`, `perf`, `agent`, `shots`, `users`, `calendar`, `tasks`) in one Chromium behind the rendered nginx stack | same, nginx, Playwright (outside the repo) | Radicale 15450 to 15454, backend 15455 to 15459, nginx 18120 to 18129 |
+| `make test-e2e E2E_SUITE=<name>` | `tests/e2e/`: one suite (`shell`, `contacts`, `groups`, `collections`, `import-export`, `conflict`, `pwa`, `security`, `perf`, `cache`, `agent`, `shots`, `users`, `calendar`, `tasks`) in one Chromium behind the rendered nginx stack | same, nginx, Playwright (outside the repo) | Radicale 15450 to 15454, backend 15455 to 15459, nginx 18120 to 18129 |
 | `make test-deploy` | `tests/deploy/nginx_check.py` (rendered templates on an unprivileged nginx) and `tests/fail2ban/run.sh` | nginx, fail2ban-regex | 15310 to 15313, 18090 to 18099 |
 
 Do not run two of these at the same time: they share port ranges.
@@ -27,6 +27,22 @@ A small server (8 GB of RAM, no OOM guard) can freeze for hours under parallel b
 * Reduced matrix: 390x844 and 1280x800, light and dark, EN and FR only where stated.
 * Kill everything at the end: the runners tear down their own processes and directories;
   `pgrep -a 'radicale|nginx|chrom|radui'` must show only system services.
+
+## Performance bench (`make bench`, not part of `make test`)
+
+`tools/bench/` measures the data layer without a browser: `gen-calendar.py` (deterministic fictional `.ics` files,
+2,000 events with 61 recurring ones, or `--mix`: 1,500 events plus 500 tasks), `radicale-livelike.sh` (a throwaway
+Radicale configured like production: bcrypt cost 12, login cache on, `delay = 1`, `max_connections = 32`, warning log;
+seeded by file copy and warmed before anything is timed) and `bench.mjs` (the app's own `dav`, `store` and `model`
+modules and the calendar and task sources, with a request and byte counter around `fetch`). Scenarios B1 to B7 are
+listed at the top of `bench.mjs`. The whole sequence runs in one capped scope, with a trap that always stops Radicale:
+
+```
+make bench BENCH_ARGS="--label after --json /path/outside/the/repo/after.json"
+```
+
+`tools/bench/run.sh` refuses to start with less than 2,000 MB of available memory. The same file runs on any commit, so a
+baseline is a checkout of the commit before the change. Keep result tables outside the repository.
 
 ## Playwright setup (outside the repository)
 
@@ -113,7 +129,12 @@ does not add throughput, it removes queueing in front of Radicale: the tail late
 probe is no longer starved. No connection reset was seen in this client model (the spike saw resets behind the
 listen backlog of 5; a client that connects in a burst of more than about 13 sockets can still hit it).
 **Recommendation: `max_connections = 32`** (the E2E stack uses it, rendered from `RADICALE_MAX_CONNECTIONS`).
-Do not enable `cache_logins` for this.
+The measurement was taken WITHOUT `cache_logins`. The production recommendation is now `cache_logins = True` with
+`cache_successful_logins_expiry = 120` and `cache_failed_logins_max_count = 0`: the cache lets a successful login skip
+the bcrypt check (about 250 ms at cost 12) for 120 s, which made a 2,000-item calendar load about 5 times faster
+(`tools/bench`), and failed logins stay uncached so that every wrong password still reaches Radicale's log line that
+fail2ban reads. The trade-off (an old password or a disabled account may still authenticate for up to 120 s) is in
+`SECURITY.md`. `backend/tests/integration/test_auth_cache.py` (`RADUI_AUTHCACHE=1`) measures it.
 
 ### Spike checks that cannot fail
 
@@ -182,6 +203,12 @@ directories under `.throwaway/e2e/` (removed at the end of every run).
 `RADUI_E2E_CHANNEL`. Playwright is installed outside the repository (see above). The host name `example.org` is mapped to
 127.0.0.1 inside Chromium only.
 
+**CPU throttle.** `make test-e2e E2E_SUITE=cache E2E_WWW_FROM=dist E2E_CPU_THROTTLE=4` (or `tests/e2e/run.py --cpu-throttle=4`, 1 to 20)
+slows every page through CDP `Emulation.setCPUThrottlingRate`, a stand-in for a mid-range phone (milestone M3.0 gate). Timing
+checks (`timing()` in `lib/common.mjs`) then print as INFO lines and cannot fail the run; correctness checks stay. The `cache` suite
+reports, per step, the long tasks (count, maximum, how many over 200 ms) and, for frames over 200 ms, the long-animation-frame
+scripts (source file, function, invoker), then a `SUMMARY` table. Only measure on `dist/`.
+
 **Seed data** (real DAV PUTs and the backend API; only the two big books are copied into the storage as files, so that
 the first read is cold, as after a restore):
 
@@ -221,7 +248,9 @@ marked. The findings of this run are listed under "Findings of the WP10 browser 
 | `pwa` | 91 | Manifest and icons (declared sizes are the real sizes), the worker reaches `activated` and caches exactly the manifest, nothing of DAV or `api/` comes from the worker or sits in a cache, offline reload with the banner, the update flow (a `sw-manifest.js` rebuilt in the run directory with a bumped version, banner, the dirty form asks first, the old cache is deleted), a second tab that goes stale and closes its write gate (review M4), a tampered precached file makes the install fail. |
 | `security` | 211 | Hostile cards by DAV PUT (script and img payloads in FN, N, ORG, NICKNAME, NOTE; `javascript:`, `data:`, `vbscript:` URLs; credentials in a URL; an SVG PHOTO in both versions; `VALUE=uri` PHOTO to an outside host; a truncated JPEG, a huge declared PNG, an HTML body as PHOTO; bidi characters; mail and tel values), a 5 MB PHOTO, an export, hostile collection names, descriptions and colour, and ten hostile hashes. Pass: 0 dialogs, 0 CSP violations, 0 requests to another host (every one is aborted and counted), payloads shown literally, no injected element, no `javascript:` link, no photo unless valid. Radicale refuses a PHOTO that is not base64 (400); that is asserted, not rendered. |
 | `perf` | 22 | 2,000 file-seeded contacts, a warm-up read, then the numbers below. |
+| `cache` | about 30 | Milestone M2 (`scenarios/cache.mjs`; run it on the BUILT tree: `make dist`, then `make test-e2e E2E_SUITE=cache E2E_WWW_FROM=dist`). A 2,000-event calendar by file copy (`tools/bench/gen-calendar.py`), a warm-up read, then alice with "Stay signed in": first Agenda (times, DAV request count, long tasks), Agenda to Contacts to Agenda and the event form with 0 multigets, Tasks under 500 ms, a reload that shows events before any DAV answer with exactly one `radui-cache-*` database, an offline reload (cached events, banner, write control disabled, worker active), sign-out leaves no database; bob without "stay" creates no database and sees none of alice's events; a second tab that signs in without "stay" removes alice's database. |
 | `agent` | 25 | `agent/flows.mjs`: sign in, create a contact with a photo, edit it, create a group and add a member, resolve a conflict, import a `.vcf`, export, create a calendar, rename it, delete a collection, sign out. Only `getByRole`, `getByLabel`, `getByTestId`; waits only on `data-state` and `data-sync`. The first scenario lints the file (no CSS or XPath locator, no evaluate, no mouse, no coordinates) and proves the patterns on samples. |
+| `look` | about 700 | The redesign look (`scenarios/look.mjs`, French; `make test-e2e E2E_SUITE="look <scenario>"`): `shell`, `agenda`, `contacts`, `tasks`, `collections`, `users`, `settings`, `diagnostic`, `activity`, `eventform`, `dialogs`, `loadstates` (the skeletons while the server is held silent), `mobile` (every screen at 390 and 360 px on a touch screen: no horizontal overflow, every control a 44 px target). Screenshots `look-<screen>-<viewport>-<scheme>-fr.png` for the side-by-side with the mockup. |
 | `shots` | 901 | The screenshot matrix, as `<screen>-<viewport>-<scheme>-<lang>.png` in `tests/e2e/shots/`: phone 390x844 and desktop 1280x800, light and dark, EN and FR, for login, list, detail, the new-contact form (empty, errors, filled), the delete dialog, the import dialog, collections (list, new calendar, its errors, the delete dialog); in English also groups, group detail, the edit form and the conflict dialog. Full-page captures can show the fixed skip link or the fixed tab bar in the middle of the page: a capture artefact. |
 | `users` | 335 | Run 3a (`scenarios/users.mjs`; its scenarios share the bot account of `create-bot`, so run the suite whole): accounts list (desktop and phone), create a bot (errors, existing login, generated password in the one-time dialog that Esc, the backdrop and a hash change cannot close), sign in as it, non-admin sees no Users entry and `access-required` (bot and carol, desktop and phone, no admin call made), reset password, disable and enable (login fails), no self-lockout, permission matrix (cancel, apply, filter, read-only grantee over DAV and in the browser, account view add and revoke, effective access), share dialog (owner typed login with one unknown login, administrator directory), own space off with the typed login, delete with keep data and delete data, an administrator changes her own password in Settings (typed and generated, reload keeps the session), contacts layout at 1440, 1920 and 390 px, French create form. Screenshots `users-*` and `contacts-layout-*` in `tests/e2e/shots/`. About 100 s. |
 | `calendar` | 339 | Run 3b (`scenarios/calendar.mjs`, Europe/Paris browser, 24-hour clock, Monday first through per-login preferences; the seed adds the calendars Work and Home, a book with three birthdays, a read grant for agent-1; every mutating scenario makes its own calendar). Views and navigation (week, month, day, agenda, jump, today, search, bad routes, status line), stable calendar toggles and the fold state, birthdays (age, leap-free duplicates filter, contact link), time zones (the display switcher writes nothing and leaves every ETag alone, two-zone event, unknown zone read-only and deletable, DST-gap preview), create (timed, all-day, validation error), edit and delete, weekly create in another zone with an alarm, edit this / this and following / all and delete this / following / all checked over DAV, the rule-exceptions dialog, move, conflict and Overwrite, read-only grantee and an account without calendars, Settings, a hostile-content event, keyboard and agent operability, phone 390 px, French dark. Screenshots `calendar-*`, `event-*`. About 60 to 110 s. |

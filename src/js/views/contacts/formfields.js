@@ -28,7 +28,7 @@ export function createChips({ t, items = [], onChange }) {
   let list = [...items];
   const id = uniqueId('cats');
   const input = h('input', { class: 'input', type: 'text', id, testid: 'field-categories', autocomplete: 'off', 'aria-describedby': `${id}-hint ${id}-error`, enterkeyhint: 'enter' });
-  const addBtn = h('button', { type: 'button', class: 'btn btn--small', testid: 'btn-add-category' }, t('contact.categories.add'));
+  const addBtn = h('button', { type: 'button', class: 'btn btn--secondary btn--sm', testid: 'btn-add-category' }, t('contact.categories.add'));
   const chips = h('ul', { class: 'chips', testid: 'categories-list' });
   const hint = h('p', { class: 'field__hint', id: `${id}-hint` }, t('contact.categories.hint'));
   const err = h('p', { class: 'field__error', id: `${id}-error`, hidden: true });
@@ -40,7 +40,7 @@ export function createChips({ t, items = [], onChange }) {
       list.map((c, i) =>
         h(
           'li',
-          { class: 'tag tag--chip', testid: 'category-chip' },
+          { class: 'chip chip--removable', testid: 'category-chip' },
           h('bdi', null, c),
           h('button', { type: 'button', class: 'chip__x', testid: 'btn-remove-category', 'data-index': String(i), 'aria-label': t('contact.categories.remove', { name: isolate(c) }), on: { click: () => remove(i) } }, '×'),
         ),
@@ -108,8 +108,8 @@ export function createChips({ t, items = [], onChange }) {
  */
 export function createPhotoBlock({ t, name, uid, photo, note, onFile, onRemove }) {
   const input = h('input', { type: 'file', class: 'visually-hidden', accept: ACCEPT, tabindex: '-1', testid: 'field-photo', 'aria-label': t('contact.photo.choose') });
-  const choose = h('button', { type: 'button', class: 'btn btn--small', testid: 'btn-choose-photo', on: { click: () => input.click() } }, t('contact.photo.choose'));
-  const remove = h('button', { type: 'button', class: 'btn btn--small', testid: 'btn-remove-photo', hidden: true, on: { click: () => onRemove() } }, t('contact.photo.remove'));
+  const choose = h('button', { type: 'button', class: 'btn btn--quiet btn--sm', testid: 'btn-choose-photo', on: { click: () => input.click() } }, t('contact.photo.choose'));
+  const remove = h('button', { type: 'button', class: 'btn btn--quiet btn--sm', testid: 'btn-remove-photo', hidden: true, on: { click: () => onRemove() } }, t('contact.photo.remove'));
   const status = h('p', { class: 'field__hint', role: 'status', testid: 'photo-status' });
   const preview = h('div', { class: 'photo__preview' });
   const el = h('div', { class: 'photo', testid: 'photo-block' }, preview, h('div', { class: 'photo__actions' }, choose, input, remove, status));

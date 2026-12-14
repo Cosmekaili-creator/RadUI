@@ -1,0 +1,97 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/* RadUI split surface (redesign R3a/R3b): what the contacts and the tasks screens share. The screen root `.cs`, the page
+   header notes, ONE bordered surface with the list pane (420 px, 340 px below 1280 px: --w-list) and the detail pane beside it
+   (.split*, .cview/.cslot), the sticky bars of the detail pane and of the forms (.pane-head, .pane-foot), the small form kit used
+   in those panes (.form__*, .linklike, removable chips, .raw) and the phone rules (one pane at a time: data-view = list |
+   detail | form on the screen root, the page scrolls). Loaded after layout.css and widgets.css, before contacts.css and tasks.css,
+   which keep only their own rows, details and forms. Design tokens only (tokens.css); no inline styles anywhere. */
+
+.cs { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
+.cs__note { margin: 0 0 var(--s2); }
+.cs__phone { display: none; }
+.cs .chips { display: flex; flex-wrap: wrap; gap: var(--s2); }
+.cs .link { color: var(--accent-text); text-underline-offset: 2px; overflow-wrap: anywhere; }
+.cs .meta-line { font-size: var(--fs-13); color: var(--ink-3); }
+.cs .prose { max-width: 68ch; white-space: pre-wrap; overflow-wrap: anywhere; }
+.cs .chip--link { text-decoration: none; }
+.cs .chip--link:hover { background: var(--accent-soft); }
+.cs .empty { padding: var(--s8) var(--s5); }
+/* the book, group and list selects of the toolbar are bordered like secondary buttons (mockup) */
+.cs__toolbar .menu-btn { background: var(--surface); border-color: var(--line-strong); color: var(--ink); }
+.cs__toolbar .menu-btn:hover { background: var(--sunken); border-color: var(--line-strong); }
+
+/* ---------- the surface: list pane and detail pane ---------- */
+.split {
+  display: grid; grid-template-columns: var(--w-list) minmax(0, 1fr); flex: 1; min-height: 0;
+  background: var(--surface); border: 1px solid var(--line-strong); border-radius: var(--r-md); overflow: hidden;
+}
+:root[data-theme="dark"] .split { border-color: var(--line); }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .split { border-color: var(--line); } }
+.split__list { display: flex; flex-direction: column; min-width: 0; min-height: 0; border-right: 1px solid var(--line); overflow: hidden; position: relative; }
+.split__detail { min-width: 0; min-height: 0; overflow-y: auto; position: relative; }
+.cview, .cslot { min-height: 100%; }
+.cview[hidden], .cslot[hidden] { display: none; }
+.cview__pick { display: grid; justify-items: center; align-content: center; gap: var(--s3); min-height: 100%; padding: var(--s8); color: var(--ink-3); text-align: center; }
+
+/* sticky bars of the detail pane and of the form */
+.pane-head {
+  position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: var(--s2); min-height: 56px; padding: 0 var(--s4) 0 var(--s6);
+  background: var(--surface); border-bottom: 1px solid var(--line);
+}
+.pane-head__title { flex: 1; min-width: 0; font-size: var(--fs-16); font-weight: 650; outline: none; overflow-wrap: anywhere; }
+.pane-head__fill { flex: 1; }
+.pane-foot {
+  position: sticky; bottom: 0; z-index: 2; display: flex; align-items: center; justify-content: flex-end; gap: var(--s2); margin-top: auto;
+  padding: var(--s3) var(--s6); background: var(--surface); border-top: 1px solid var(--line);
+}
+.btn--danger-text { color: var(--danger); }
+
+/* ---------- the form kit of the panes ---------- */
+.form__grid { display: grid; gap: var(--s4); grid-template-columns: minmax(0, 1fr); }
+.form__wide { grid-column: 1 / -1; }
+.form__textarea { min-height: calc(2 * var(--tap)); padding-top: var(--s2); padding-bottom: var(--s2); resize: vertical; }
+.form__errors { padding: var(--s3) var(--s4); border: 1px solid var(--danger); border-radius: var(--r-md); background: var(--danger-soft); color: var(--danger); font-weight: 600; }
+.form__errors ul { list-style: disc; padding-left: 1.2em; margin-top: var(--s2); }
+.form__errors-title { font-weight: 700; }
+.form__count { display: inline-flex; align-items: center; gap: var(--s2); margin: 0 auto 0 0; color: var(--danger); font-size: var(--fs-13); font-weight: 600; }
+.linklike { padding: var(--s1) 0; border: 0; background: none; color: inherit; font: inherit; font-weight: 600; text-decoration: underline; text-align: left; cursor: pointer; min-height: 32px; }
+.chip--removable { gap: var(--s1); padding-right: 2px; }
+.chip__x { min-width: 22px; min-height: 22px; border: 0; border-radius: var(--r-pill); background: transparent; color: inherit; font-size: 1.1rem; line-height: 1; cursor: pointer; }
+.chip__x:hover { background: var(--line-strong); }
+/* the raw text of a card or task the app cannot edit */
+.raw { margin: 0; padding: var(--s3); max-height: 24rem; overflow: auto; border: 1px solid var(--line); border-radius: var(--r-md); background: var(--sunken); font-family: var(--mono); font-size: var(--fs-13); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+@media (min-width: 600px) {
+  .form__grid { grid-template-columns: 1fr 1fr; }
+}
+
+/* touch screens from 900 px (tablets) get the 44 px targets of the phone */
+@media (min-width: 900px) and (pointer: coarse) {
+  .cs .btn--sm, .pane-head .btn--sm:not(.btn--icon) { min-height: var(--h-lg); }
+  .cs .btn--icon.btn--sm { width: var(--h-lg); height: var(--h-lg); }
+}
+
+/* ---------- phones: one pane at a time, the page scrolls ---------- */
+@media (max-width: 899px) {
+  .cs { flex: none; }
+  .cs__phone { display: inline-flex; }
+  .cs__toolbar[data-search="open"] .tb__end { display: flex; flex: 1 1 100%; }
+  .cs__toolbar .search { flex: 1; width: auto; min-width: 0; }
+  .cs__toolbar { overflow-x: visible; flex-wrap: wrap; }
+  .cs__toolbar .tb__start { flex: 1 1 100%; flex-wrap: wrap; min-width: 0; }
+  .cs:not([data-view="list"]) .tb, .cs:not([data-view="list"]) .cs__note { display: none; }
+  .cs[data-view="form"] .ph { display: none; }
+  .split { display: block; flex: none; border: 0; border-radius: 0; background: transparent; overflow: visible; }
+  .split__list, .split__detail { margin: 0 calc(-1 * var(--gutter)); overflow: visible; }
+  .split__list { display: block; background: var(--surface); border-right: 0; border-top: 1px solid var(--line); }
+  .split__detail { background: transparent; }
+  .cs[data-view="list"] .split__detail, .cs:not([data-view="list"]) .split__list { display: none; }
+  .cview, .cslot { min-height: 0; }
+  .pane-head { top: 0; padding: 0 var(--s4); background: var(--bg); }
+  .pane-head .btn--sm:not(.btn--icon) { height: var(--h-lg); }
+  .cs .btn--sm { min-height: var(--h-lg); }
+  /* the 22 px cross keeps its look; an invisible 44 px hit area surrounds it */
+  .chip__x { position: relative; }
+  .chip__x::after { content: ""; position: absolute; inset: calc((22px - var(--tap)) / 2); }
+  .form__grid { grid-template-columns: minmax(0, 1fr); }
+}

@@ -136,7 +136,7 @@ test("structure: ical.js is imported by icalview.js only; no Node-only or DOM AP
   const { fileURLToPath } = await import("node:url");
   const dir = fileURLToPath(new URL("../../../src/js/model/", import.meta.url));
   const files = readdirSync(dir).filter((f) => f.endsWith(".js"));
-  assert.deepEqual(files.sort(), ["conflict.js", "contentlines.js", "event.js", "fidelity.js", "icalview.js", "importics.js", "importplan.js", "item.js", "todo.js", "vcard.js", "writer.js"]);
+  assert.deepEqual(files.sort(), ["conflict.js", "contentlines.js", "event.js", "fidelity.js", "icalview.js", "importics.js", "importplan.js", "item.js", "scan.js", "todo.js", "vcard.js", "writer.js"]);
   for (const f of files) {
     const src = readFileSync(dir + f, "utf8");
     assert.ok(src.split("\n").slice(0, 5).some((l) => l.includes("SPDX-License-Identifier: AGPL-3.0-or-later")), `${f}: SPDX header`);

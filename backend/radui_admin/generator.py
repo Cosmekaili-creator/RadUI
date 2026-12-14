@@ -15,13 +15,16 @@ Layout (decision D1; see docs/rights-model.md for the ordering argument)::
         user ^L$  collection ^L$                 RW
         user ^L$  collection ^L/[^/]+$           rwDO  (only with ownSpace)
     grants (sorted by grantee, owner, collection):
-        user ^G$  collection ^O/C$               r | rwl
+        user ^G$  collection ^O/C$               r | rwl  (empty if G is disabled or an admin)
     [zzz-deny]         user .*   collection .*                         (empty)
 
 Disabled accounts and tombstoned logins get no rules (and no ``users`` line).
-A grant is emitted only if the grantee is an enabled non-admin account (an
-admin's rules already match first). The owner's state does not matter:
-disabling an owner freezes its credentials, it does not take its data down.
+A grant gives permissions only if the grantee is an enabled non-admin account
+(an admin's rules already match first); for a disabled or admin grantee the
+section is still written, with empty permissions, so that the plugin's
+orphan-grant guard keeps seeing the path as granted. The owner's state does
+not matter: disabling an owner freezes its credentials, it does not take its
+data down.
 Deleting either side removes the grant from the model.
 """
 import hashlib
@@ -86,13 +89,15 @@ def rule_list(model: Model) -> List[Section]:
         if enabled[login].own_space:
             add("user-own", login, "^%s$" % el, "^%s/[^/]+$" % el, OWN_LETTERS)
     for g in model.grants:  # already sorted (grantee, owner, collection)
-        if g.grantee not in enabled:
-            continue
-        if enabled[g.grantee].admin:
-            continue
+        # A grant whose grantee cannot use it (disabled, or an administrator
+        # whose own rules match first) still gets a section, with empty
+        # permissions: it changes no access, but the plugin's orphan-grant
+        # guard sees the path as granted, so re-enabling or demoting the
+        # grantee later cannot re-attach access to re-created content.
+        inert = g.grantee not in enabled or enabled[g.grantee].admin
         add("grant", g.grantee, "^%s$" % _esc_login(g.grantee),
             "^%s/%s$" % (_esc_login(g.owner), _esc_name(g.collection)),
-            GRANT_LETTERS[g.level])
+            "" if inert else GRANT_LETTERS[g.level])
     out.append(Section(rightsfile.DENY_SECTION, ".*", ".*", ""))
     return out
 

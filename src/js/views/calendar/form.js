@@ -14,7 +14,9 @@
 // (-input), field-tz-start, field-end-date, field-end-time, field-tz-end, event-when-preview, field-location, field-url,
 // field-description, field-categories (chips), field-status, field-transp, alarms (field-alarm-<n>, btn-add-alarm),
 // recurrence-builder (rec-*), scope-notice, event-attendees-note, form-errors, form-error-link, form-status, event-save,
-// event-cancel, event-form-notfound, event-readonly. Dialogs: dialog-scope-* (scopedialog.js), dialog-rule-exceptions.
+// event-cancel, event-more-options (the toggle in the footer, aria-expanded) and event-more (the folded fields: link, categories, status,
+// availability, attendees note; it opens by itself when one of them holds a value or an error), event-zone-line and event-zone-change
+// (the zone line under the "when" row; it unfolds field-tz-start and field-tz-end), event-form-notfound, event-readonly. Dialogs: dialog-scope-* (scopedialog.js), dialog-rule-exceptions.
 
 import { clear, fill, h } from '../../ui.js';
 import { createChips, textField } from '../contacts/formfields.js';
@@ -28,10 +30,11 @@ import { hashFor } from '../../router.js';
 import { STATUS_OPTIONS, TRANSP_OPTIONS, fromItem, newEventValues, toNewFields, toPatch, validate, valuesToSpecs, whenInfo } from '../../calendar/formmodel.js';
 import { dateMs, isValidDate, isoOfMs, todayIn } from '../../calendar/grid.js';
 import { availableScopes, findOccurrence, isRecurring, planEdit } from '../../calendar/scope.js';
-import { loadDisplayZone } from '../../calendar/tzprefs.js';
+import { loadDisplayZone, zoneOffsetLabel } from '../../calendar/tzprefs.js';
 import { generateVtimezone } from '../../calendar/tz.js';
 import { openConflictDialog, modeOf } from '../conflictdialog.js';
-import { cleanQuery, dayText, readCalPrefs, timeText } from './common.js';
+import { cleanQuery, dayText, offsetShort, readCalPrefs, timeText } from './common.js';
+import { icon } from '../../widgets/icons.js';
 import { createCalendarSource } from './source.js';
 import { createAlarmsEditor } from './alarms.js';
 import { createRecurrenceBuilder } from './recurrence.js';
@@ -162,12 +165,16 @@ export function mount(ctx, deps = {}) {
   const lang = app.lang || 'en';
   const isNew = Boolean(ctx.route && ctx.route.name === 'event-new');
   const params = ctx.params || {};
+  // In the dialog over the calendar (R6) the calendar names where the form goes when it closes (`closeHash`) and where a saved
+  // event is shown (`openHash(key, {cal, occ})`: the calendar with the detail open); as a page the form goes to `#/calendar` and to the event page.
+  const ov = ctx.overlay || null;
+  const calBack = (ov && ov.closeHash) || '#/calendar';
   const login = app.session ? app.session.login : '';
   const prefs = app.prefs ? app.prefs() : null;
   const P = readCalPrefs(prefs, { firstWeekday: app.firstWeekday });
   const use24h = resolveUse24h(P.use24h, lang);
   const displayTz = loadDisplayZone(login, { storage: d.storage, defaultZone: app.timeZone, browserZone: d.browserZone });
-  const root = h('section', { class: 'eform', testid: 'event-form-screen', 'data-state': 'loading', 'data-mode': isNew ? 'new' : 'edit' });
+  const root = h('section', { class: 'eform', testid: 'event-form-screen', 'data-state': 'loading', 'data-mode': isNew ? 'new' : 'edit', 'data-overlay': ov ? 'true' : 'false' });
   const endLoad = app.readiness ? app.readiness.begin() : () => {};
   let disposed = false;
   let F = null;
@@ -178,7 +185,7 @@ export function mount(ctx, deps = {}) {
   root.append(heading, body);
   ctx.root.append(root);
   const nav = (hash, opts) => app.navigate(hash, opts);
-  const detailHash = (key, query) => hashFor('/events/:key', { key }, cleanQuery(query || {}));
+  const detailHash = (key, query) => (ov && ov.openHash ? ov.openHash(key, cleanQuery(query || {})) : hashFor('/events/:key', { key }, cleanQuery(query || {})));
 
   function stateBox(testid, title, text, actions = []) {
     fill(body, h('div', { class: 'state', testid }, h('h2', { class: 'state__title' }, title), text ? h('p', { class: 'muted' }, text) : null, actions.length ? h('div', { class: 'state__actions' }, actions) : null));
@@ -212,7 +219,7 @@ export function mount(ctx, deps = {}) {
     if (isNew) {
       const writable = source.writable();
       if (!writable.length) {
-        stateBox('event-readonly', t('event.form.readonly.title'), t('event.form.noCalendar'), [backLink('#/calendar', t('event.form.back'))]);
+        stateBox('event-readonly', t('event.form.readonly.title'), t('event.form.noCalendar'), [backLink(calBack, t('event.form.back'))]);
         return finish(true);
       }
       const want = typeof params.cal === 'string' ? writable.find((c) => c.href.replace(/\/$/, '') === params.cal.replace(/\/$/, '')) : null;
@@ -229,7 +236,7 @@ export function mount(ctx, deps = {}) {
     if (res.state === 'error') return loadFailure({ kind: res.kind });
     if (res.state !== 'ok') {
       const key = res.state === 'occurrence' ? 'event.notfound.occurrence' : res.state === 'unreadable' ? 'event.form.unreadable' : 'event.notfound.text';
-      stateBox('event-form-notfound', t(res.state === 'unreadable' ? 'event.form.readonlyItem.title' : 'event.notfound.title'), t(key), [backLink('#/calendar', t('event.form.back'))]);
+      stateBox('event-form-notfound', t(res.state === 'unreadable' ? 'event.form.readonlyItem.title' : 'event.notfound.title'), t(key), [backLink(calBack, t('event.form.back'))]);
       return finish(true);
     }
     const { collection, entry } = res;
@@ -243,7 +250,7 @@ export function mount(ctx, deps = {}) {
     const item = restore && restore.base ? app.openItem(base.text) : res.item;
     const occ = restore && restore.base ? pickOcc(item, params.occ) : res.occ;
     if (item && item.ok && !occ) {
-      stateBox('event-form-notfound', t('event.notfound.title'), t('event.notfound.occurrence'), [backLink('#/calendar', t('event.form.back'))]);
+      stateBox('event-form-notfound', t('event.notfound.title'), t('event.notfound.occurrence'), [backLink(calBack, t('event.form.back'))]);
       return finish(true);
     }
     const fidelity = storeCtx.writes.isReadOnly(entry.href);
@@ -272,7 +279,7 @@ export function mount(ctx, deps = {}) {
   function loadFailure(e) {
     const kind = e && typeof e.kind === 'string' && !e.name ? e.kind : classify(e).kind;
     const online = d.isOnline();
-    stateBox(online ? 'event-form-error' : 'event-form-offline', t(online ? 'event.form.error.title' : 'event.form.offline.title'), online ? t(davErrorKey(kind)) : t('event.form.offline.text'), [backLink('#/calendar', t('event.form.back'))]);
+    stateBox(online ? 'event-form-error' : 'event-form-offline', t(online ? 'event.form.error.title' : 'event.form.offline.title'), online ? t(davErrorKey(kind)) : t('event.form.offline.text'), [backLink(calBack, t('event.form.back'))]);
     finish(false);
   }
 
@@ -300,7 +307,7 @@ export function mount(ctx, deps = {}) {
     }
 
     // ------------------------------------------------------------------ title, calendar
-    const fTitle = reg('field-title', textField({ testid: 'field-title', label: t('event.f.title'), value: v0.summary, attrs: { maxlength: '1000' } }));
+    const fTitle = reg('field-title', textField({ testid: 'field-title', label: t('event.f.title'), value: v0.summary, className: 'field--title', attrs: { maxlength: '1000', placeholder: t('event.f.title') } }));
     let calSelect = null;
     let calBox;
     if (isNew) {
@@ -314,8 +321,10 @@ export function mount(ctx, deps = {}) {
 
     // ------------------------------------------------------------------ when
     const allDayId = uniqueId('allday');
-    const allDayBox = h('input', { type: 'checkbox', id: allDayId, testid: 'field-allday', checked: Boolean(v0.allDay) });
-    const dateField = (which, label, value) => createDateField({ testid: `field-${which}-date`, label, t, lang, picker: true, required: true, clearable: false, firstWeekday: P.firstWeekday, now: d.now, value: value || null, onChange: () => whenChanged(which), onInput: () => softChanged() });
+    const allDayBox = h('input', { type: 'checkbox', class: 'switch', role: 'switch', id: allDayId, testid: 'field-allday', checked: Boolean(v0.allDay), 'aria-describedby': `${allDayId}-state` });
+    const allDayState = h('span', { class: 'eform__switch-state', id: `${allDayId}-state` }, t(v0.allDay ? 'event.allday.on' : 'event.allday.off'));
+    const allDayBoxEl = h('div', { class: 'field eform__allday' }, h('label', { class: 'field__label', for: allDayId }, t('event.f.allday')), h('div', { class: 'eform__switch' }, allDayBox, allDayState));
+    const dateField = (which, label, value) => createDateField({ testid: `field-${which}-date`, label, t, lang, picker: true, pickIcon: true, required: true, clearable: false, firstWeekday: P.firstWeekday, now: d.now, value: value || null, onChange: () => whenChanged(which), onInput: () => softChanged() });
     const timeField = (which, label, value) => createTimeField({ testid: `field-${which}-time`, label, t, lang, use24h, required: true, value: value || null, onChange: () => whenChanged(which), onInput: () => softChanged() });
     const sDate = dateField('start', t('event.f.start-date'), v0.startDate);
     const eDate = dateField('end', t('event.f.end-date'), v0.endDate);
@@ -333,17 +342,40 @@ export function mount(ctx, deps = {}) {
     fields.set('field-end-time', eTime);
     fields.set('field-tz-start', sZone);
     fields.set('field-tz-end', eZone);
-    const preview = h('p', { class: 'eform__preview', id: 'ef-preview', role: 'status', 'aria-live': 'polite', testid: 'event-when-preview' });
     // The zone's clock changes are written into the event as a generated VTIMEZONE; for a few zones (Africa/Casablanca,
     // Africa/Cairo) that is exact only up to a year: said where the zone is chosen (docs/calendar.md, "Limits").
+    const toText = h('span', { class: 'eform__to', 'aria-hidden': 'true' }, t('event.when.to'));
+    // the zone line: where the times are read ("Time zone: Paris (UTC+1)") and the way to the two zone pickers
+    const zoneText = h('span', { class: 'eform__zone-text', testid: 'event-zone-line' });
+    const zonesId = uniqueId('zones');
+    const zoneBtn = h('button', { type: 'button', class: 'linklike eform__zone-change', testid: 'event-zone-change', 'aria-expanded': 'false', 'aria-controls': zonesId, on: { click: () => setZonesOpen(!zonesWanted) } }, t('event.zone.change'));
+    const zoneLine = h('p', { class: 'eform__zone' }, icon('globe', { size: 'sm' }), zoneText, zoneBtn);
+    const zonesEl = h('div', { class: 'eform__zones', id: zonesId, hidden: true }, sZone.el, eZone.el);
+    // the two zone pickers unfold from the zone line; an event whose zones are not the display zone shows them at once
+    let zonesWanted = restore && typeof restore.zones === 'boolean' ? restore.zones : Boolean(item) && (v0.startTz !== displayTz || v0.endTz !== v0.startTz);
+    const applyZones = () => {
+      zonesEl.hidden = allDayBox.checked || !zonesWanted;
+      zoneBtn.setAttribute('aria-expanded', zonesWanted ? 'true' : 'false');
+    };
+    function setZonesOpen(open) {
+      zonesWanted = open;
+      applyZones();
+    }
+    function updateZoneLine() {
+      const z = sZone.value;
+      const text = z ? t('event.zone.line', { zone: isolate(z.split('/').pop().replace(/_/g, ' ')), offset: offsetShort(zoneOffsetLabel(z, d.now())) }) : t('event.tz.floating');
+      zoneText.textContent = text;
+    }
+    // preview, the DST limit notice, then the row
+    const preview = h('p', { class: 'eform__preview', id: 'ef-preview', role: 'status', 'aria-live': 'polite', testid: 'event-when-preview' });
     const tzLimit = h('p', { class: 'notice notice--quiet', role: 'status', testid: 'event-tz-limit', hidden: true });
     const whenSet = h(
       'fieldset',
       { class: 'fieldset eform__when', testid: 'event-when' },
       h('legend', { class: 'field__label' }, t('event.f.when')),
-      h('div', { class: 'check' }, allDayBox, h('label', { for: allDayId }, t('event.f.allday'))),
-      h('div', { class: 'eform__when-row' }, sDate.el, sTime.el, sZone.el),
-      h('div', { class: 'eform__when-row' }, eDate.el, eTime.el, eZone.el),
+      h('div', { class: 'eform__when-row' }, sDate.el, sTime.el, toText, eTime.el, eDate.el),
+      zoneLine,
+      zonesEl,
       preview,
       tzLimit,
     );
@@ -432,7 +464,10 @@ export function mount(ctx, deps = {}) {
     // ------------------------------------------------------------------ the "when" block
     function syncAllDay() {
       const on = allDayBox.checked;
-      for (const el of [sTime.el, eTime.el, sZone.el, eZone.el]) el.hidden = on;
+      for (const el of [sTime.el, eTime.el, sZone.el, eZone.el, toText, zoneLine]) el.hidden = on;
+      applyZones();
+      whenSet.setAttribute('data-allday', on ? 'true' : 'false');
+      allDayState.textContent = t(on ? 'event.allday.on' : 'event.allday.off');
     }
     function updateTzLimit() {
       const limited = allDayBox.checked ? [] : [sZone.value, eZone.value].map((z) => tzLimitYear(z)).filter((y) => y !== null);
@@ -441,6 +476,7 @@ export function mount(ctx, deps = {}) {
     }
     function updatePreview() {
       updateTzLimit();
+      updateZoneLine();
       const v = collect();
       const info = whenInfo(v, { zones, displayTz });
       const text = info ? previewText(info, v, { t, tp, lang, use24h, displayTz }) : '';
@@ -557,6 +593,8 @@ export function mount(ctx, deps = {}) {
     };
     function showErrors(list) {
       clearErrors();
+      if (list.some((e) => MORE_FIELDS.has(e.testId))) setMore(true);
+      if (list.some((e) => e.testId.startsWith('field-tz-'))) setZonesOpen(true);
       const items = list.map((e) => {
         const message = e.text || t(`event.err.${e.code}`);
         const f = fields.get(e.testId);
@@ -581,8 +619,21 @@ export function mount(ctx, deps = {}) {
 
     // ------------------------------------------------------------------ save
     const save = h('button', { type: 'submit', class: 'btn btn--primary', testid: 'event-save', write: true }, isNew ? t('event.form.create') : t('event.form.save'));
-    const cancelHash = isNew ? '#/calendar' : detailHash(params.key, { cal: collection.href, occ: scope === 'this' ? params.occ : '' });
+    const cancelHash = isNew || (ov && ov.closeHash) ? calBack : detailHash(params.key, { cal: collection.href, occ: scope === 'this' ? params.occ : '' });
     const cancel = h('a', { class: 'btn', href: cancelHash, testid: 'event-cancel' }, t('event.form.cancel'));
+    // "Plus d'options": a toggle at the left of the footer folds the link, categories, status, availability (and the note on kept
+    // attendees). It opens by itself when one of them holds a value or an error, and stays open across a language change.
+    const moreId = uniqueId('more');
+    const moreEl = h('div', { class: 'eform__more', id: moreId, testid: 'event-more', hidden: true }, h('div', { class: 'form__grid' }, fUrl.el, h('div', { class: 'eform__more-cats' }, chips.el)), h('div', { class: 'form__grid' }, fStatus.el, fTransp.el), attendeesNote);
+    const moreBtn = h('button', { type: 'button', class: 'btn btn--quiet eform__more-toggle is-start', testid: 'event-more-options', 'aria-expanded': 'false', 'aria-controls': moreId, on: { click: () => setMore(moreEl.hidden) } }, icon('down', { size: 'sm' }), h('span', null, t('event.more')));
+    function setMore(open) {
+      moreEl.hidden = !open;
+      moreBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      moreBtn.setAttribute('data-open', open ? 'true' : 'false');
+    }
+    const moreHasContent = (v) => Boolean(v.url) || (v.categories || []).length > 0 || Boolean(v.status) || Boolean(v.transp) || attendeeCount > 0;
+    const MORE_FIELDS = new Set(['field-url', 'field-categories', 'field-status', 'field-transp']);
+    setMore(restore && typeof restore.more === 'boolean' ? restore.more : moreHasContent(v0));
     const fieldsets = h('fieldset', { class: 'form__fields' });
     function refreshSave() {
       save.disabled = state.busy;
@@ -621,7 +672,7 @@ export function mount(ctx, deps = {}) {
       if (modeOf(res)) {
         const out = await d.openConflictDialog({ conflict: res, t, writes, label: (fTitle.control.value || base0.summary || '').trim() || undefined, feedback: app.feedback, win: d.win });
         if (out && out.ok) {
-          if (out.status === 'discarded') leaveTo('#/calendar');
+          if (out.status === 'discarded') leaveTo(calBack);
           else toDetail(out);
         }
         return null;
@@ -732,17 +783,15 @@ export function mount(ctx, deps = {}) {
     fill(
       fieldsets,
       notice,
-      h('div', { class: 'form__grid' }, fTitle.el, calBox),
+      fTitle.el,
+      h('div', { class: 'eform__grid' }, calBox, allDayBoxEl),
       whenSet,
-      rec ? rec.el : null,
-      h('div', { class: 'form__grid' }, fLocation.el, fUrl.el),
+      h('div', { class: 'eform__grid' }, rec ? h('div', { class: 'eform__rec' }, rec.el) : null, h('div', { class: 'eform__alarms' }, alarms.el)),
+      fLocation.el,
       fDesc.el,
-      chips.el,
-      h('div', { class: 'form__grid' }, fStatus.el, fTransp.el),
-      alarms.el,
-      attendeesNote,
+      moreEl,
     );
-    fill(form, errors, live, fieldsets, h('div', { class: 'form__actions' }, cancel, save));
+    fill(form, errors, live, fieldsets, h('div', { class: 'form__actions' }, moreBtn, cancel, save));
     refreshSave();
     updatePreview();
     initialJson = restore && typeof restore.initialJson === 'string' ? restore.initialJson : JSON.stringify(collect());
@@ -751,12 +800,13 @@ export function mount(ctx, deps = {}) {
     return {
       el: form,
       title,
+      cancelHash,
       afterRestore() {
         if (state.retry) lockFields(true);
         changed();
       },
       snapshot() {
-        return { mode: isNew ? 'new' : 'edit', base, values: collect(), calendar: calSelect ? calSelect.value : calendar, retry: state.retry, initialJson };
+        return { mode: isNew ? 'new' : 'edit', base, values: collect(), calendar: calSelect ? calSelect.value : calendar, retry: state.retry, initialJson, more: !moreEl.hidden, zones: zonesWanted };
       },
       dispose() {
         say.cancel();
@@ -789,6 +839,8 @@ export function mount(ctx, deps = {}) {
       return titleText;
     },
     snapshot: () => (F ? F.snapshot() : ctx.restore || null),
+    /** Escape, the X of the dialog and its scrim: the same move as the cancel button (a navigation, so the leave guard asks first). */
+    requestClose: () => nav(F ? F.cancelHash : calBack),
     dispose() {
       disposed = true;
       app.setDirty(false);

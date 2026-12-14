@@ -66,13 +66,16 @@ export function buildAccessList({ me, discovery }) {
  * @param {object} o.client DAV client (discovery runs on it)
  * @param {object} [o.session] session container: `lastBook` / `setLastBook` keep the per-login preference
  * @param {Function} [o.discover] defaults to discoverAccessible(client, {meAccess})
+ * @param {Function} [o.onRefetch] `({ok, error, apiError, meError, reason}, access)` after every refetch that ran to the end
+ *   (never for a failed one); the store context uses it to drop the stores of collections that are gone
  */
-export function createAccess({ api, client, session = null, discover = discoverAccessible } = {}) {
+export function createAccess({ api, client, session = null, discover = discoverAccessible, onRefetch = null } = {}) {
   let me = null;
   let list = [];
   let problems = [];
   let ownSpace = true;
   let loaded = false;
+  let stale = false; // the list comes from the local copy and no refetch has confirmed it yet
   let lastError = null;
   let inflight = null;
   let disposed = false;
@@ -110,15 +113,30 @@ export function createAccess({ api, client, session = null, discover = discoverA
         try {
           const r = await run(reason);
           if (disposed) return { ok: false, error: new Error('disposed') };
+          if (stale && r.discovery.ownError) {
+            // a list from the local copy is better than the empty one a failed discovery would give: keep it, report the failure
+            lastError = r.discovery.ownError;
+            emit({ type: 'error', reason, error: lastError });
+            return { ok: false, error: lastError };
+          }
           me = r.meResult;
           const built = buildAccessList({ me, discovery: r.discovery });
           list = built.collections;
           problems = built.problems;
           ownSpace = built.ownSpace;
           loaded = true;
+          stale = false;
           lastError = r.discovery.ownError || null;
           emit({ type: 'access', reason, count: list.length });
-          return { ok: true, error: lastError, apiError: r.discovery.apiError || null, meError: r.meError || null };
+          const result = { ok: true, error: lastError, apiError: r.discovery.apiError || null, meError: r.meError || null };
+          if (onRefetch) {
+            try {
+              onRefetch({ ...result, reason }, access);
+            } catch {
+              /* the reconciliation is best effort */
+            }
+          }
+          return result;
         } catch (e) {
           lastError = e;
           emit({ type: 'error', reason, error: e });
@@ -134,6 +152,31 @@ export function createAccess({ api, client, session = null, discover = discoverA
     },
     get loaded() {
       return loaded;
+    },
+    /** The list was read from the local copy and is not confirmed by a refetch yet (it may be old; the server decides). */
+    get stale() {
+      return stale;
+    },
+    /**
+     * Take the list from a stored snapshot (`snapshot()` of an earlier session): `load()` then answers at once and the
+     * caller revalidates with `refetch`. Ignored when a refetch already delivered a list.
+     */
+    hydrate(snap) {
+      if (disposed || loaded || !snap || !Array.isArray(snap.collections)) return false;
+      me = snap.me && typeof snap.me === 'object' ? { ...snap.me } : null;
+      list = snap.collections.slice();
+      problems = Array.isArray(snap.problems) ? snap.problems.slice() : [];
+      ownSpace = snap.ownSpace !== false;
+      loaded = true;
+      stale = true;
+      emit({ type: 'access', reason: 'hydrate', count: list.length });
+      return true;
+    },
+    /** What the local copy keeps of the list: plain data only (`me` reduced to its flags and names). */
+    snapshot(at = Date.now()) {
+      const mine = {};
+      if (me && typeof me === 'object') for (const [k, v] of Object.entries(me)) if (v === null || ['string', 'boolean', 'number'].includes(typeof v)) mine[k] = v;
+      return { at, me: me ? mine : null, collections: list.map((c) => JSON.parse(JSON.stringify(c))), problems: problems.map((p) => ({ ...p })), ownSpace };
     },
     get me() {
       return me;

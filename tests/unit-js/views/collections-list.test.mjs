@@ -43,13 +43,14 @@ test('sections, rows and their data attributes', async () => {
   assert.equal(within(rowFor('/alice/book/'), 'collection-type').textContent, 'Address book');
   assert.equal(rowFor('/alice/book/').getAttribute('data-components'), 'vcard');
   assert.match(text('collections-summary'), /6 collections/);
+  assert.equal(tid('collections-summary').hidden, false, 'the sub-line is shown');
 });
 
 test('calendars carry their colour as a custom property; address books do not', async () => {
   await open();
-  const sw = rowFor('/alice/cal/').querySelector('.crow__swatch');
+  const sw = within(rowFor('/alice/cal/'), 'collection-swatch');
   assert.equal(sw.styleProps.get('--cal'), '#0072B2');
-  assert.equal(rowFor('/alice/book/').querySelector('.crow__swatch').styleProps.size, 0);
+  assert.equal(within(rowFor('/alice/book/'), 'collection-swatch').styleProps.size, 0);
 });
 
 test('actions per access level', async () => {
@@ -87,6 +88,7 @@ test('accessible names of the row buttons name their collection', async () => {
   const r = rowFor('/alice/cal/');
   assert.match(within(r, 'btn-edit-collection').getAttribute('aria-label'), /^Edit .*Family/);
   assert.match(within(r, 'btn-export').getAttribute('aria-label'), /^Export .*Family/);
+  assert.match(within(r, 'collection-tech').getAttribute('aria-label'), /^Technical details of .*Family/);
   assert.match(within(r, 'btn-delete-collection').getAttribute('aria-label'), /^Delete .*Family/);
   assert.match(within(rowFor('/alice/book/'), 'btn-import').getAttribute('aria-label'), /^Import into .*Contacts/);
 });
@@ -140,11 +142,21 @@ test('shared-with: unavailable when the grants cannot be read, absent without an
 
 test('technical details: href, CTag and sync token', async () => {
   await open();
-  const tech = within(rowFor('/alice/cal/'), 'collection-tech');
-  assert.equal(tech.tagName, 'DETAILS');
-  assert.equal(within(tech, 'collection-href').textContent, '/alice/cal/');
-  assert.equal(within(tech, 'collection-ctag').textContent, '"ctag-1"');
-  assert.equal(within(tech, 'collection-sync-token').textContent, 'sync-token-1');
+  const { ctx, ctl } = await open();
+  within(rowFor('/alice/cal/'), 'collection-tech').click();
+  assert.deepEqual(ctx.app.nav.map((n) => n.hash), ['#/collections?dialog=tech&href=%2Falice%2Fcal%2F'], 'the menu item is a route');
+  ctl.update({ ...ctx, route: { name: 'collections', query: { dialog: 'tech', href: '/alice/cal/' } } });
+  await flush();
+  const dlg = tid('dialog-collection-tech');
+  assert.ok(dlg, 'the dialog opens');
+  assert.equal(within(dlg, 'collection-href').textContent, '/alice/cal/');
+  assert.equal(within(dlg, 'collection-ctag').textContent, '"ctag-1"');
+  assert.equal(within(dlg, 'collection-sync-token').textContent, 'sync-token-1');
+  assert.equal(dlg.querySelector('details'), null, 'no details element in the rows any more');
+  tid('dialog-close').click();
+  await flush();
+  assert.equal(tid('dialog-collection-tech'), null, 'closed');
+  assert.deepEqual(ctx.app.nav.map((n) => n.hash).slice(-1), ['#/collections'], 'the route leaves the dialog (replace)');
 });
 
 test('hostile names, descriptions and colours are shown as text and never applied', async () => {
@@ -154,27 +166,28 @@ test('hostile names, descriptions and colours are shown as text and never applie
   assert.equal(within(r, 'collection-name').textContent, '<img src=x onerror=alert(1)>');
   assert.equal(within(r, 'collection-desc').textContent, '<script>alert(2)</script>');
   assert.equal(r.all((e) => e.tagName === 'IMG' || e.tagName === 'SCRIPT').length, 0);
-  assert.equal(r.querySelector('.crow__swatch').styleProps.size, 0, 'the colour was rejected');
-  assert.equal(r.querySelector('.crow__swatch').getAttribute('style'), null);
+  assert.equal(within(r, 'collection-swatch').styleProps.size, 0, 'the colour was rejected');
+  assert.equal(within(r, 'collection-swatch').getAttribute('style'), null);
 });
 
 test('create buttons follow the own-space rule', async () => {
   await open();
-  assert.ok(tid('btn-new-calendar') && tid('btn-new-addressbook'));
-  assert.equal(tid('btn-new-calendar').parentNode.hidden, false);
+  assert.ok(tid('btn-new-calendar') && tid('btn-new-tasklist') && tid('btn-new-addressbook'));
+  assert.equal(tid('btn-new-collection').parentNode.hidden, false);
   assert.equal(tid('own-space-disabled').hidden, true);
   await open({ ownSpace: false, list: [team] });
   assert.equal(tid('own-space-disabled').hidden, false);
-  assert.equal(tid('btn-new-calendar').parentNode.hidden, true);
-  assert.equal(tid('collection-list-own').parentNode.hidden, true, 'no own section without own space');
+  assert.equal(tid('btn-new-collection').parentNode.hidden, true, 'the whole menu goes');
+  assert.equal(tid('collection-list-own').parentNode.parentNode.hidden, true, 'no own section without own space');
   assert.equal(tid('collections-screen').getAttribute('data-state'), 'ready');
 });
 
 test('the create buttons navigate to the forms', async () => {
   const { ctx } = await open();
   tid('btn-new-calendar').click();
+  tid('btn-new-tasklist').click();
   tid('btn-new-addressbook').click();
-  assert.deepEqual(ctx.app.nav.map((n) => n.hash), ['#/collections/new-calendar', '#/collections/new-addressbook']);
+  assert.deepEqual(ctx.app.nav.map((n) => n.hash), ['#/collections/new-calendar', '#/collections/new-calendar?components=VTODO', '#/collections/new-addressbook']);
 });
 
 test('edit, import and delete are routes (deep-linkable dialogs)', async () => {
@@ -260,8 +273,9 @@ test('export of a calendar downloads through the store and says so', async () =>
   }
   assert.equal(store.exportCalls.length, 1);
   assert.equal(store.exportCalls[0].includeGroups, false);
-  assert.equal(anchors.length, 1);
-  assert.equal(anchors[0].getAttribute('download'), 'family-2026-11-13.ics');
+  const downloads = anchors.filter((a) => a.getAttribute('download'));
+  assert.equal(downloads.length, 1);
+  assert.equal(downloads[0].getAttribute('download'), 'family-2026-11-13.ics');
   assert.match(ctx.app.feedback.status.text, /Exported 3 items to family-2026-11-13\.ics/);
 });
 
@@ -392,4 +406,160 @@ test('the list refreshes on window focus, at most every 10 seconds', async () =>
   } finally {
     delete globalThis.window;
   }
+});
+
+test('entering with an access list already in memory draws the rows at once, refetches in the background and redraws with the grants', async () => {
+  const root = reset();
+  const store = fakeStore({ list: [own, contacts] });
+  store.access.loaded = true;
+  let release;
+  const held = new Promise((r) => (release = r));
+  const calls = [];
+  store.access.refetch = async (o) => {
+    calls.push(o.reason);
+    await held;
+    store.access.set([own, contacts, team]);
+    return { ok: true, error: null };
+  };
+  const api = { grants: async () => [{ owner: 'alice', collection: 'cal', grantee: 'bob', level: 'read' }] };
+  const ctx = makeCtx({ root, store, dav: fakeDav({ counts: { '/alice/cal/': 3, '/alice/book/': 4 } }), api });
+  mount(ctx);
+  await flush();
+  assert.equal(tid('collections-screen').getAttribute('data-state'), 'ready', 'usable before the refetch ends');
+  assert.equal(tidAll('collection-row').length, 2, 'rows drawn from the list in memory');
+  assert.equal(within(rowFor('/alice/cal/'), 'shared-with').getAttribute('data-state'), 'pending', 'the share column is still being checked');
+  assert.deepEqual(calls, ['collections-enter'], 'the background refetch was started');
+  release();
+  await flush(12);
+  assert.equal(tidAll('collection-row').length, 3, 'redrawn with the refetched list');
+  assert.equal(within(rowFor('/alice/cal/'), 'shared-with').getAttribute('data-count'), '1');
+});
+
+test('the background refetch repaints only the "Shared with" cells when the same collections come back, and redraws when anything the rows show changed', async () => {
+  for (const [label, changed, redrawn] of [['same list', {}, false], ['renamed', { displayName: 'Renamed' }, true], ['recoloured', { color: '#009E73' }, true], ['new description', { description: 'Other' }, true], ['level changed', { level: 'readwrite' }, true]]) {
+    const root = reset();
+    const store = fakeStore({ list: [own] });
+    store.access.loaded = true;
+    let release;
+    const held = new Promise((r) => (release = r));
+    store.access.refetch = async () => {
+      await held;
+      store.access.set([{ ...own, ...changed }]);
+      return { ok: true, error: null };
+    };
+    const api = { grants: async () => [] };
+    mount(makeCtx({ root, store, dav: fakeDav({ counts: { '/alice/cal/': 3 } }), api }));
+    await flush();
+    const first = root.querySelectorAll('[data-testid="collection-row"]')[0];
+    assert.ok(first, label);
+    release();
+    await flush(12);
+    const now = root.querySelectorAll('[data-testid="collection-row"]')[0];
+    assert.equal(now !== first, redrawn, label);
+  }
+});
+
+test('entering with a list in memory and a failing background refetch keeps the rows', async () => {
+  const root = reset();
+  const store = fakeStore({ list: [own] });
+  store.access.loaded = true;
+  store.access.refetch = async () => {
+    throw new Error('down');
+  };
+  mount(makeCtx({ root, store }));
+  await flush(10);
+  assert.equal(tid('collections-screen').getAttribute('data-state'), 'ready');
+  assert.equal(tidAll('collection-row').length, 1);
+});
+
+test('the first visit (nothing in memory) still waits for the refetch before drawing', async () => {
+  const root = reset();
+  const store = fakeStore({ list: [own] });
+  let release;
+  const held = new Promise((r) => (release = r));
+  store.access.refetch = async () => {
+    await held;
+    return { ok: true, error: null };
+  };
+  mount(makeCtx({ root, store }));
+  await flush();
+  assert.equal(tid('collections-screen').getAttribute('data-state'), 'loading');
+  assert.equal(tidAll('collection-row').length, 0);
+  release();
+  await flush();
+  assert.equal(tidAll('collection-row').length, 1);
+});
+
+// ------------------------------------------------------------------ redesign R4a: filters, search, row menu, chips
+
+test('the row menu holds edit, import, export, technical details and delete; each is gated like before', async () => {
+  await open();
+  const menuIds = (href) => ['btn-edit-collection', 'btn-import', 'btn-export', 'collection-tech', 'btn-delete-collection'].filter((id) => within(rowFor(href), id));
+  assert.ok(within(rowFor('/alice/cal/'), 'row-menu'));
+  assert.deepEqual(menuIds('/alice/cal/'), ['btn-edit-collection', 'btn-import', 'btn-export', 'collection-tech', 'btn-delete-collection']);
+  assert.deepEqual(menuIds('/bob/team/'), ['btn-export', 'collection-tech'], 'a read-only grantee: no edit, import or delete');
+  assert.ok(within(rowFor('/alice/cal/'), 'btn-share'), 'Share stays on the row of an own collection');
+  assert.equal(within(rowFor('/bob/team/'), 'btn-share'), null, 'and is absent on a shared one');
+});
+
+test('owner and level chips on shared rows', async () => {
+  await open();
+  assert.match(within(rowFor('/bob/team/'), 'coll-owner').textContent, /bob/);
+  assert.ok(within(rowFor('/bob/team/'), 'coll-readonly'));
+  assert.ok(within(rowFor('/bob/notes/'), 'coll-readwrite'));
+  assert.equal(within(rowFor('/bob/notes/'), 'coll-readonly'), null);
+});
+
+test('the type filter is a link row that navigates with replace and keeps the search', async () => {
+  const { ctx } = await open({ route: { name: 'collections', query: { q: 'team' }, params: {} } });
+  assert.equal(text('coll-filter-all-count'), '6', 'the type counts are those of the whole list, not of the search');
+  assert.equal(tidAll('collection-row').length, 2, 'the search shows the team calendar and the team book');
+  tid('coll-filter-addressbook').click();
+  assert.deepEqual(ctx.app.nav.at(-1), { hash: '#/collections?type=addressbook&q=team', opts: { replace: true } });
+});
+
+test('the type filter and the search narrow the lists; nothing found says so', async () => {
+  const { ctl } = await open({ route: { name: 'collections', query: { type: 'addressbook' }, params: {} } });
+  const hrefs = () => tidAll('collection-row').map((r) => r.getAttribute('data-href')).sort();
+  assert.deepEqual(hrefs(), ['/alice/book/', '/bob/people/']);
+  assert.equal(tid('coll-filter-addressbook').getAttribute('aria-current'), 'page');
+  assert.equal(tid('coll-filter-all').getAttribute('aria-current'), null);
+  ctl.update({ route: { name: 'collections', query: { type: 'tasks' }, params: {} } });
+  await flush();
+  assert.deepEqual(hrefs(), ['/alice/todo/']);
+  ctl.update({ route: { name: 'collections', query: { q: 'zzz' }, params: {} } });
+  await flush();
+  assert.equal(hrefs().length, 0);
+  assert.equal(tid('collections-nomatch').hidden, false);
+  ctl.update({ route: { name: 'collections', query: { q: 'FAMILY' }, params: {} } });
+  await flush();
+  assert.deepEqual(hrefs(), ['/alice/cal/'], 'the search is case-insensitive');
+  assert.equal(tid('collections-nomatch').hidden, true);
+});
+
+test('the filter hash survives the edit, import and delete routes', async () => {
+  const { ctx } = await open({ route: { name: 'collections', query: { type: 'calendar', q: 'fam' }, params: {} } });
+  within(rowFor('/alice/cal/'), 'btn-delete-collection').click();
+  assert.equal(ctx.app.nav.at(-1).hash, '#/collections?type=calendar&q=fam&dialog=delete&href=%2Falice%2Fcal%2F');
+});
+
+test('when the refetch brings the same collections, the grants only repaint the "Shared with" cells (an open row menu survives)', async () => {
+  const root = reset();
+  const store = fakeStore({ list: [own, contacts] });
+  store.access.loaded = true;
+  let release;
+  const held = new Promise((r) => (release = r));
+  store.access.refetch = async () => {
+    await held;
+    return { ok: true, error: null };
+  };
+  const api = { grants: async () => [{ owner: 'alice', collection: 'cal', grantee: 'bob', level: 'read' }] };
+  mount(makeCtx({ root, store, dav: fakeDav({ counts: { '/alice/cal/': 3, '/alice/book/': 4 } }), api }));
+  await flush();
+  const row = rowFor('/alice/cal/');
+  assert.equal(within(row, 'shared-with').getAttribute('data-state'), 'pending');
+  release();
+  await flush(12);
+  assert.equal(rowFor('/alice/cal/'), row, 'the very same row element');
+  assert.equal(within(row, 'shared-with').getAttribute('data-count'), '1');
 });

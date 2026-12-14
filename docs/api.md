@@ -12,8 +12,15 @@ Every endpoint except `GET health` needs `Authorization: Basic <login:password>`
 backend forwards the header to Radicale as `PROPFIND / Depth: 0` (207 = authenticated,
 401 = not, anything else = `502 radicale_unexpected`) with `X-Forwarded-For` set to the
 address in the trusted proxy header (default `X-Real-IP`, validated as an IP address,
-else the peer address). There is no cache: a disabled account or a new password acts on
-the next request. The backend never sends `WWW-Authenticate`.
+else the peer address). There is no cache in the backend: it asks Radicale on every request. Radicale may cache
+successful logins (`[auth] cache_logins`, recommended: 120 seconds, failed logins not cached,
+see `deploy/radicale/config-snippet.ini.tpl`), so the exact rule is: **a changed password**: the old
+password keeps authenticating for up to that time after its last full check, on DAV and on this API
+(the API authenticates through Radicale), the new one works at once; **a disabled account**: this API
+refuses it on the next request (the account record is checked) and the rights plugin drops all its
+collection rules on the next request, so for up to that time Radicale may still authenticate it, but
+it reaches no collection (only the root `PROPFIND /`, rule `g010-root`). The backend never sends
+`WWW-Authenticate`.
 
 Header at most 1 KiB, strict base64, UTF-8, login `^[a-z0-9][a-z0-9._-]{1,31}$`,
 password at most 72 bytes (longer is refused, Radicale would truncate it). The account

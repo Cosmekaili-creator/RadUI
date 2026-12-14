@@ -15,6 +15,7 @@
 import { h, openDialog } from '../ui.js';
 import { localeFirstWeekday } from '../i18n.js';
 import { buildField, fill, identityT, uniqueId } from './fieldkit.js';
+import { icon } from './icons.js';
 
 export const MIN_YEAR = 1;
 export const MAX_YEAR = 9999;
@@ -368,6 +369,7 @@ export function monthNames(lang) {
  * @param {object} o
  * @param {string} o.testid           `field-bday`: on the wrapper; `-input`, `-picker`, `-error` suffixes
  * @param {string} o.label
+ * @param {boolean} [o.pickIcon] the picker button shows a calendar icon instead of the words (a compact row)
  * @param {string} [o.id]
  * @param {(key: string, params?: object) => string} o.t
  * @param {string} [o.lang='en']      drives field order and names
@@ -403,8 +405,8 @@ export function createDateField(o) {
   const pickBtn = picker
     ? h(
         'button',
-        { type: 'button', class: 'btn btn--small datefield__pick', testid: `${testid}-picker`, 'aria-label': t('widget.date.pickFor', { label }), 'aria-haspopup': 'dialog' },
-        t('widget.date.pick'),
+        { type: 'button', class: ['btn', o.pickIcon ? 'btn--secondary btn--icon' : 'btn--small', 'datefield__pick'], testid: `${testid}-picker`, 'aria-label': t('widget.date.pickFor', { label }), 'aria-haspopup': 'dialog' },
+        o.pickIcon ? icon('calendar') : t('widget.date.pick'),
       )
     : null;
   const row = h('div', { class: 'datefield__row' }, input, pickBtn);

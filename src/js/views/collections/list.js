@@ -1,17 +1,23 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Rows of the collections list and the lazy item counts. DOM through h() only: every name, description and
+// Rows of the collections table and the lazy item counts (redesign R4a). DOM through h() only: every name, description and
 // colour that comes from the server is text or a whitelisted CSS custom property.
 //
-// Test ids: collection-row (data-href, data-kind, data-owner, data-level, data-components), collection-name,
-// collection-type, collection-count (aria-busy, data-count), collection-desc, coll-owner, coll-readonly,
-// shared-with, collection-tech, btn-open-collection, btn-edit-collection, btn-import, btn-share, btn-export,
-// btn-delete-collection.
+// A row is one <tr> (collection-row) of the table of its section: name (swatch, the name, the description), content, item count,
+// who it is shared with (own) or who owns it and the access given (shared), and the actions: Share (own collections) and the row
+// menu `row-menu` (edit, import, export, technical details, delete; items always in the DOM, hidden with the menu).
+//
+// Test ids: collection-row (data-href, data-kind, data-owner, data-level, data-components), collection-swatch, collection-name,
+// btn-open-collection (the name link of an address book), collection-type, collection-count (aria-busy, data-count),
+// collection-desc, coll-owner, coll-readonly, coll-readwrite, shared-with, btn-share, row-menu, btn-edit-collection, btn-import,
+// btn-export, collection-tech, btn-delete-collection.
 
 import { h } from '../../ui.js';
-import { isolate } from '../../widgets/avatar.js';
+import { createAvatar, isolate } from '../../widgets/avatar.js';
+import { icon } from '../../widgets/icons.js';
+import { menuButton } from '../../widgets/menu.js';
 import { COLOUR_ALLOW, componentsAttr, labelOf, leafOfHref, pool, typeOf } from './model.js';
 
-let rowSeq = 0;
+const AVATARS = 3;
 
 /** Write the outcome of a count into its element. */
 export function setCount(el, n, { t, tp }) {
@@ -27,26 +33,38 @@ export function setCount(el, n, { t, tp }) {
   el.textContent = tp('coll.count', n);
 }
 
-function sharedWith(c, grants, { t }) {
+export function sharedWith(c, grants, { t }) {
   if (c.level !== 'own' || !grants || grants.state === 'none') return null;
+  if (grants.state === 'pending') {
+    return h('p', { class: 'cshare', testid: 'shared-with', 'data-state': 'pending' }, t('coll.shared.pending'));
+  }
   if (grants.state === 'unavailable') {
-    return h('p', { class: 'crow__shared is-private', testid: 'shared-with', 'data-state': 'unavailable' }, t('coll.shared.unavailable'));
+    return h('p', { class: 'cshare is-private', testid: 'shared-with', 'data-state': 'unavailable' }, t('coll.shared.unavailable'));
   }
   const name = leafOfHref(c.href);
   const list = grants.byName.get(name) || [];
-  if (!list.length) return h('p', { class: 'crow__shared is-private', testid: 'shared-with', 'data-count': '0' }, t('coll.shared.private'));
+  if (!list.length) return h('p', { class: 'cshare is-private', testid: 'shared-with', 'data-count': '0' }, icon('lock', { size: 'sm' }), h('span', null, t('coll.shared.private')));
   const parts = [];
   list.forEach((g, i) => {
     if (i) parts.push(', ');
-    parts.push(h('span', { class: 'crow__grantee', 'data-login': g.grantee }, h('strong', null, g.grantee), ` (${t(`coll.level.${g.level}`)})`));
+    parts.push(h('span', { class: 'cshare__grantee', 'data-login': g.grantee }, h('strong', null, g.grantee), ` (${t(`coll.level.${g.level}`)})`));
   });
-  return h('p', { class: 'crow__shared', testid: 'shared-with', 'data-count': String(list.length) }, h('span', { class: 'crow__shared-label' }, t('coll.shared.with')), ' ', parts);
+  const stack = h('span', { class: 'astack', 'aria-hidden': 'true' }, list.slice(0, AVATARS).map((g) => createAvatar({ name: g.grantee, uid: g.grantee, size: 'sm', testid: 'grantee-avatar' })));
+  return h('p', { class: 'cshare', testid: 'shared-with', 'data-count': String(list.length) }, stack, h('span', { class: 'cshare__text' }, h('span', { class: 'visually-hidden' }, t('coll.shared.with')), ' ', parts));
+}
+
+/** Who owns a shared collection and what the account may do with it. */
+function ownerCell(c, { t }) {
+  const kids = [h('span', { class: 'cshare__owner', testid: 'coll-owner' }, t('coll.ownedBy', { owner: c.owner || '?' }))];
+  if (c.level === 'read') kids.push(h('span', { class: 'chip chip--info', testid: 'coll-readonly' }, t('coll.readOnly')));
+  else if (c.level === 'readwrite') kids.push(h('span', { class: 'chip chip--accent', testid: 'coll-readwrite' }, t('coll.level.readwrite')));
+  return h('p', { class: 'cshare cshare--owner' }, kids);
 }
 
 /**
- * One list row.
+ * One table row.
  * @param {object} c entry of the access list
- * @param {object} o {t, tp, grants, handlers: {edit, import, export, delete}}
+ * @param {object} o {t, tp, grants, handlers: {edit, import, export, delete, share, tech}}
  * @returns {{el: HTMLElement, count: HTMLElement}}
  */
 export function renderRow(c, { t, tp, grants, handlers }) {
@@ -55,52 +73,48 @@ export function renderRow(c, { t, tp, grants, handlers }) {
   const isBook = c.kind === 'addressbook';
   const own = c.level === 'own';
   const canWrite = c.level === 'own' || c.level === 'readwrite';
-  const id = `crow-name-${++rowSeq}`;
 
-  const count = h('span', { class: 'crow__count', testid: 'collection-count', 'aria-busy': 'true', 'data-count': '' }, t('coll.count.pending'));
-  const meta = [h('span', { testid: 'collection-type' }, t(`coll.type.${typeOf(c)}`)), count];
-  if (!own) meta.push(h('span', { class: 'tag tag--quiet', testid: 'coll-owner' }, t('coll.ownedBy', { owner: c.owner || '?' })));
-  if (c.level === 'read') meta.push(h('span', { class: 'tag', testid: 'coll-readonly' }, t('coll.readOnly')));
+  const count = h('td', { class: 'ctab__count', testid: 'collection-count', 'aria-busy': 'true', 'data-count': '', 'data-label': t('coll.col.count') }, t('coll.count.pending'));
 
-  const actions = [];
-  if (isBook) {
-    actions.push(h('a', { class: 'btn', href: `#/contacts?ab=${encodeURIComponent(c.href)}`, testid: 'btn-open-collection', 'aria-label': t('coll.openNamed', { name: iso }) }, t('coll.open')));
+  const label = h('span', { class: 'cname__name', testid: 'collection-name' }, h('bdi', null, name));
+  const nameEl = isBook ? h('a', { class: 'cname__link', href: `#/contacts?ab=${encodeURIComponent(c.href)}`, testid: 'btn-open-collection', 'aria-label': t('coll.openNamed', { name: iso }) }, label) : label;
+
+  const items = [];
+  if (own) items.push({ testid: 'btn-edit-collection', label: t('coll.edit'), ariaLabel: t('coll.editNamed', { name: iso }), icon: 'edit', write: true, onClick: () => handlers.edit(c) });
+  if (canWrite) items.push({ testid: 'btn-import', label: t('coll.import'), ariaLabel: t('coll.importInto', { name: iso }), icon: 'upload', write: true, onClick: () => handlers.import(c) });
+  items.push({ testid: 'btn-export', label: t('coll.export'), ariaLabel: t('coll.exportNamed', { name: iso }), icon: 'download', onClick: () => handlers.export(c) });
+  items.push({ testid: 'collection-tech', label: t('coll.tech.title'), ariaLabel: t('coll.techNamed', { name: iso }), icon: 'info', onClick: () => handlers.tech(c) });
+  if (own) items.push({ testid: 'btn-delete-collection', label: t('coll.delete'), ariaLabel: t('coll.deleteNamed', { name: iso }), icon: 'trash', danger: true, write: true, onClick: () => handlers.delete(c) });
+  const menu = menuButton({ label: t('coll.rowMenu', { name: iso }), testid: 'row-menu', items });
+
+  const acts = [];
+  if (own && handlers.share) {
+    acts.push(
+      h('button', { type: 'button', class: 'btn btn--sm btn--collapse', testid: 'btn-share', 'aria-label': t('share.openNamed', { name: iso }), on: { click: () => handlers.share(c) } }, icon('share'), h('span', { class: 'btn__label' }, t('share.open'))),
+    );
   }
-  if (own) actions.push(h('button', { type: 'button', class: 'btn', testid: 'btn-edit-collection', write: true, 'aria-label': t('coll.editNamed', { name: iso }), on: { click: () => handlers.edit(c) } }, t('coll.edit')));
-  if (canWrite) actions.push(h('button', { type: 'button', class: 'btn', testid: 'btn-import', write: true, 'aria-label': t('coll.importInto', { name: iso }), on: { click: () => handlers.import(c) } }, t('coll.import')));
-  if (own && handlers.share) actions.push(h('button', { type: 'button', class: 'btn', testid: 'btn-share', 'aria-label': t('share.openNamed', { name: iso }), on: { click: () => handlers.share(c) } }, t('share.open')));
-  actions.push(h('button', { type: 'button', class: 'btn', testid: 'btn-export', 'aria-label': t('coll.exportNamed', { name: iso }), on: { click: () => handlers.export(c) } }, t('coll.export')));
-  if (own) actions.push(h('button', { type: 'button', class: 'btn btn--danger-quiet', testid: 'btn-delete-collection', write: true, 'aria-label': t('coll.deleteNamed', { name: iso }), on: { click: () => handlers.delete(c) } }, t('coll.delete')));
+  acts.push(menu.el);
 
-  const tech = h(
-    'details',
-    { class: 'crow__tech', testid: 'collection-tech' },
-    h('summary', { testid: 'collection-tech-toggle' }, t('coll.tech.title')),
-    h(
-      'dl',
-      { class: 'crow__techlist' },
-      h('div', null, h('dt', null, t('coll.tech.href')), h('dd', { testid: 'collection-href' }, c.href)),
-      h('div', null, h('dt', null, t('coll.tech.ctag')), h('dd', { testid: 'collection-ctag' }, c.ctag || '-')),
-      h('div', null, h('dt', null, t('coll.tech.syncToken')), h('dd', { testid: 'collection-sync-token' }, c.syncToken || '-')),
-    ),
-  );
-
+  const shareCell = h('td', { class: 'ctab__share', 'data-label': t('coll.col.share') }, own ? sharedWith(c, grants, { t }) : ownerCell(c, { t }));
   const el = h(
-    'li',
-    { class: 'crow', testid: 'collection-row', 'data-href': c.href, 'data-kind': c.kind, 'data-owner': c.owner || '', 'data-level': c.level, 'data-components': componentsAttr(c) },
-    h('span', { class: ['crow__swatch', isBook && 'crow__swatch--book'], 'aria-hidden': 'true', vars: !isBook && c.color ? { allow: COLOUR_ALLOW, values: { '--cal': String(c.color) } } : null }),
+    'tr',
+    { class: 'ctab__row', testid: 'collection-row', 'data-href': c.href, 'data-kind': c.kind, 'data-owner': c.owner || '', 'data-level': c.level, 'data-components': componentsAttr(c) },
     h(
-      'div',
-      { class: 'crow__main' },
-      h('h3', { class: 'crow__name', id, testid: 'collection-name' }, h('bdi', null, name)),
-      h('p', { class: 'crow__meta' }, meta),
-      c.description ? h('p', { class: 'crow__desc', testid: 'collection-desc' }, c.description) : null,
-      sharedWith(c, grants, { t }),
-      tech,
+      'th',
+      { scope: 'row', class: 'ctab__name', 'data-label': t('coll.col.name') },
+      h(
+        'div',
+        { class: 'cname' },
+        h('span', { class: ['cname__swatch', isBook && 'cname__swatch--book'], testid: 'collection-swatch', 'aria-hidden': 'true', vars: !isBook && c.color ? { allow: COLOUR_ALLOW, values: { '--cal': String(c.color) } } : null }),
+        h('div', { class: 'cname__text' }, nameEl, c.description ? h('p', { class: 'cname__desc', testid: 'collection-desc' }, c.description) : null),
+      ),
     ),
-    h('div', { class: 'crow__actions' }, actions),
+    h('td', { class: 'ctab__type', 'data-label': t('coll.col.type') }, h('span', { testid: 'collection-type' }, t(`coll.type.${typeOf(c)}`))),
+    count,
+    shareCell,
+    h('td', { class: 'ctab__acts' }, h('div', { class: 'cacts' }, acts)),
   );
-  return { el, count };
+  return { el, count, shareCell };
 }
 
 /**

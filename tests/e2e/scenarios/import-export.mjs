@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import {
   DICT, REPO, assertClean, check, cryptoUuid, dav, davGet, davPut, en, go, info, lineDiff, linesOf, listItems, makeBook, openPage, pageChecks, propName, ready,
-  shot, signIn, sleep, spec, tid, uniq, unfold, vcard,
+  shot, signIn, sleep, spec, tid, uniq, unfold, vcard, act,
 } from '../lib/common.mjs';
 import { cardByUid, enc, listHash, openBook } from '../lib/ui.mjs';
 import { sessionEndCase } from '../lib/session.mjs';
@@ -42,7 +42,7 @@ const FILE = [
 async function openImport(page, href) {
   await go(page, listHash(href));
   await page.waitForSelector('[data-testid="contacts-screen"][data-state="ready"]');
-  await tid(page, 'btn-import-vcf').click();
+  await act(page, 'btn-import-vcf');
   await tid(page, 'dialog-import').waitFor();
 }
 async function choose(page, buffer, name = 'people.vcf') {
@@ -211,7 +211,7 @@ scenarios.refusals = async (browser) => {
     await page.waitForSelector('[data-testid="dialog-import"]', { state: 'detached' });
     check((await listItems('alice', href)).length === 3, 'cancelling after the preview imports nothing (2 cards in the book)', String((await listItems('alice', href)).length - 1));
     // Esc cancels, too
-    await tid(page, 'btn-import-vcf').click();
+    await act(page, 'btn-import-vcf');
     await tid(page, 'dialog-import').waitFor();
     await choose(page, FILE);
     await preview(page);
@@ -251,7 +251,7 @@ scenarios['cancel-running'] = async (browser) => {
     await shot(page, 'import-dialog-cancelled-desktop-light-en');
     // re-run with "skip" resumes: the rest is created, nothing twice
     await tid(page, 'dialog-cancel').click();
-    await tid(page, 'btn-import-vcf').click();
+    await act(page, 'btn-import-vcf');
     await tid(page, 'dialog-import').waitFor();
     await choose(page, many.join(''));
     await preview(page);
@@ -293,7 +293,7 @@ scenarios.export = async (browser) => {
     await signIn(page, 'alice');
     // the whole address book (3.0 book with two Apple group cards): group cards are left out and the status says how many
     await openBook(page, '/alice/contacts/');
-    const [dl] = await Promise.all([page.waitForEvent('download'), tid(page, 'btn-export-book').click()]);
+    const [dl] = await Promise.all([page.waitForEvent('download'), act(page, 'btn-export-book')]);
     const body = readFileSync(await dl.path(), 'utf8');
     const server = (await davGet('alice', '/alice/contacts/')).text;
     const notGroups = cardsOf(server).filter((c) => !/X-ADDRESSBOOKSERVER-KIND|KIND:group/i.test(c));
@@ -308,11 +308,11 @@ scenarios.export = async (browser) => {
     // the same book from the Collections screen
     await go(page, '#/collections');
     await page.waitForSelector('[data-testid="collections-screen"][data-state="ready"]');
-    const [dl2] = await Promise.all([page.waitForEvent('download'), page.locator('[data-testid="collection-row"][data-href="/alice/contacts/"] [data-testid="btn-export"]').click()]);
+    const [dl2] = await Promise.all([page.waitForEvent('download'), act(page.locator('[data-testid="collection-row"][data-href="/alice/contacts/"]'), 'btn-export')]);
     const body2 = readFileSync(await dl2.path(), 'utf8');
     check(cardsOf(body2).length === 33 && dl2.suggestedFilename().endsWith('.vcf'), 'Collections > Export gives the same 33 contacts', `${cardsOf(body2).length} cards, ${dl2.suggestedFilename()}`);
     // a 4.0 book with a KIND:group card
-    const [dl3] = await Promise.all([page.waitForEvent('download'), page.locator('[data-testid="collection-row"][data-href="/alice/contacts40/"] [data-testid="btn-export"]').click()]);
+    const [dl3] = await Promise.all([page.waitForEvent('download'), act(page.locator('[data-testid="collection-row"][data-href="/alice/contacts40/"]'), 'btn-export')]);
     const body3 = readFileSync(await dl3.path(), 'utf8');
     check(cardsOf(body3).length === 15 && /VERSION:4\.0/.test(body3), 'the 4.0 book exports its 15 contacts as 4.0 cards (the group card is left out)', `${cardsOf(body3).length} cards`);
     await shot(page, 'collections-after-export-desktop-light-en');
@@ -327,7 +327,7 @@ scenarios['export-calendar'] = async (browser) => {
   try {
     await signIn(page, 'alice', '#/collections');
     await page.waitForSelector('[data-testid="collections-screen"][data-state="ready"]');
-    const [dl] = await Promise.all([page.waitForEvent('download'), page.locator('[data-testid="collection-row"][data-href="/alice/cal-work/"] [data-testid="btn-export"]').click()]);
+    const [dl] = await Promise.all([page.waitForEvent('download'), act(page.locator('[data-testid="collection-row"][data-href="/alice/cal-work/"]'), 'btn-export')]);
     const body = readFileSync(await dl.path(), 'utf8');
     const server = (await davGet('alice', '/alice/cal-work/')).text;
     const uids = (t) => unfold(t).filter((l) => /^UID:/.test(l)).sort();
@@ -336,7 +336,7 @@ scenarios['export-calendar'] = async (browser) => {
     await page.waitForFunction(() => (document.querySelector('[data-testid="status-text"]') || {}).textContent?.length > 0);
     check((await tid(page, 'status-text').textContent()).length > 0, 'a persistent status text reports the export', await tid(page, 'status-text').textContent());
     // an empty collection downloads nothing
-    const [empty] = await Promise.all([page.waitForEvent('download', { timeout: 2500 }).catch(() => null), page.locator('[data-testid="collection-row"][data-href="/alice/personal/"] [data-testid="btn-export"]').click()]);
+    const [empty] = await Promise.all([page.waitForEvent('download', { timeout: 2500 }).catch(() => null), act(page.locator('[data-testid="collection-row"][data-href="/alice/personal/"]'), 'btn-export')]);
     check(empty !== null, 'a calendar with one event exports (control)');
     await assertClean(page, watch, 'export calendar');
   } finally {
@@ -436,7 +436,7 @@ async function openIcsImport(page, href) {
   const keep = (m) => { if (m.type() === 'error') seen.push(m.text()); };
   page.on('console', keep);
   page.on('pageerror', (e) => seen.push(String(e.message || e)));
-  await page.locator(`[data-testid="collection-row"][data-href="${href}"] [data-testid="btn-import"]`).click();
+  await act(page.locator(`[data-testid="collection-row"][data-href="${href}"]`), 'btn-import');
   try {
     await tid(page, 'dialog-import').waitFor({ timeout: 15000 });
   } catch (e) {
@@ -561,7 +561,7 @@ scenarios['ics-import'] = async (browser) => {
     // ---- the .ics export of that calendar
     await go(page, '#/collections');
     await page.waitForSelector('[data-testid="collections-screen"][data-state="ready"]');
-    const [dl] = await Promise.all([page.waitForEvent('download'), page.locator(`[data-testid="collection-row"][data-href="${href}"] [data-testid="btn-export"]`).click()]);
+    const [dl] = await Promise.all([page.waitForEvent('download'), act(page.locator(`[data-testid="collection-row"][data-href="${href}"]`), 'btn-export')]);
     const body = readFileSync(await dl.path(), 'utf8');
     const all = await served(href);
     const count = (t, k) => (t.match(new RegExp(`^BEGIN:${k}$`, 'gm')) || []).length;

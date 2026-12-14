@@ -10,6 +10,7 @@
 
 import { clear, formField, h } from '../../ui.js';
 import { uniqueId } from '../../widgets/fieldkit.js';
+import { toolbar } from '../../widgets/pagehead.js';
 import { passwordOnceDialog } from './dialogs.js';
 import { checkDisplayName, checkLogin, checkPassword } from './model.js';
 import { strengthMeter, tabs } from './parts.js';
@@ -77,7 +78,7 @@ export function mountForm(env, host) {
     h('div', { class: 'form__actions' }, h('a', { class: 'btn', href: '#/users', testid: 'account-cancel' }, t('dialog.cancel')), save),
     status,
   );
-  host.append(h('div', { class: 'toolbar' }, tabs('accounts', t)), form);
+  host.append(toolbar({ start: [tabs('accounts', t)] }).el, form);
 
   const type = () => (bot.checked ? 'bot' : 'person');
   const mode = () => (typed.checked ? 'typed' : 'generate');

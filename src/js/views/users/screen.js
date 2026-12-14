@@ -4,18 +4,23 @@
 // them to this module); it reads `route.name`. A non-administrator sees `access-required` (role=alert) whatever
 // the navigation shows: the page never relies on the hidden nav entry, and the account service refuses anyway.
 //
-// mount(ctx) -> {title, update(ctx), snapshot(), dispose()}
+// The page is the manage template (redesign R4a): a page header (title, the status line `users-status` as its sub-line, the primary
+// action the view sets), then what the view draws: a toolbar (Accounts / Permissions tabs, the search) and its table or form.
 //
-// Test ids: users-screen (data-state, aria-busy), users-title, users-status (role=status), users-error (+
+// mount(ctx) -> {title, template, update(ctx), snapshot(), dispose()}
+//
+// Test ids: users-screen (data-state, aria-busy), page-header, users-status (role=status), users-error (+
 // users-error-text, btn-retry), access-required, plus the ids of accounts.js, form.js, account.js and matrix.js.
 
 import { fill, h } from '../../ui.js';
+import { pageHeader } from '../../widgets/pagehead.js';
 import { mountAccount } from './account.js';
 import { mountAccounts } from './accounts.js';
 import { adminStoreFor } from './adminstore.js';
 import { mountForm } from './form.js';
 import { mountMatrix } from './matrix.js';
 import { accessRequired } from './parts.js';
+import { listSkeleton } from '../../widgets/loadstate.js';
 
 const TITLES = { users: 'nav.users', 'user-new': 'users.new', 'users-permissions': 'users.tab.permissions' };
 
@@ -30,18 +35,20 @@ export function mount(ctx) {
   let viewKey = null;
   let seq = 0; // a newer navigation makes an older load stop touching the page
 
-  const titleEl = h('h1', { class: 'page-title', id: 'users-title', tabindex: '-1' });
-  const line = h('p', { class: 'page-sub muted', role: 'status', testid: 'users-status' });
+  const header = pageHeader({ title: '', titleId: 'users-title', subTestid: 'users-status' });
+  header.subEl.setAttribute('role', 'status');
   const errorText = h('p', { testid: 'users-error-text' });
   const retry = h('button', { type: 'button', class: 'btn', testid: 'btn-retry', on: { click: () => reload() } }, t('users.retry'));
   const errorBox = h('div', { class: 'notice notice--warn', role: 'alert', testid: 'users-error', hidden: true }, errorText, retry);
   const host = h('div', { class: 'users__host' });
-  const screenEl = h('section', { class: 'users', testid: 'users-screen', 'data-state': 'loading', 'aria-busy': 'true', 'aria-labelledby': 'users-title' }, titleEl, line, errorBox, host);
+  const skeleton = listSkeleton({ label: t('users.loading'), testid: 'users-loading', forName: 'users' });
+  const screenEl = h('section', { class: 'mg users', testid: 'users-screen', 'data-state': 'loading', 'aria-busy': 'true', 'aria-labelledby': 'users-title' }, header.el, errorBox, skeleton, host);
   root.append(screenEl);
 
   const setState = (state) => {
     screenEl.setAttribute('data-state', state);
     screenEl.setAttribute('aria-busy', state === 'loading' ? 'true' : 'false');
+    skeleton.hidden = state !== 'loading';
   };
   const env = {
     t,
@@ -54,9 +61,8 @@ export function mount(ctx) {
     win: typeof globalThis.window === 'object' ? globalThis.window : undefined,
     route: () => current.route || {},
     restore: ctx.restore,
-    setLine: (text) => {
-      line.textContent = text || '';
-    },
+    setLine: (text) => header.setSub(text || ''),
+    setActions: (nodes) => header.setActions(nodes || []),
     get store() {
       return store;
     },
@@ -67,6 +73,12 @@ export function mount(ctx) {
       return (me && me.login) || (store && store.session && store.session.login) || '';
     },
   };
+
+  /** The title of the page: the tabs share "Users"; the form and one account name themselves. */
+  function headerTitle(route) {
+    if (route.name === 'user' || route.name === 'user-new') return titleFor(route);
+    return t('nav.users');
+  }
 
   function titleFor(route) {
     if (route.name === 'user') return (route.params && route.params.login) || (current.params && current.params.login) || t('nav.users');
@@ -86,6 +98,7 @@ export function mount(ctx) {
     }
     errorBox.hidden = true;
     env.setLine('');
+    header.setActions([]);
     fill(host, accessRequired({ t, login: me && me.login }));
     setState('ready');
   }
@@ -111,7 +124,8 @@ export function mount(ctx) {
     const mine = ++seq;
     const route = current.route || { name: 'users' };
     const key = `${route.name}:${(route.params && route.params.login) || ''}`;
-    titleEl.textContent = titleFor(route);
+    header.setTitle(headerTitle(route));
+    header.setActions([]);
     errorBox.hidden = true;
     setState('loading');
     const end = app.readiness.begin();
@@ -157,6 +171,7 @@ export function mount(ctx) {
   start();
 
   return {
+    template: 'manage',
     get title() {
       return titleFor(current.route || { name: 'users' });
     },
@@ -166,7 +181,7 @@ export function mount(ctx) {
       const route = next.route || { name: 'users' };
       const key = `${route.name}:${(route.params && route.params.login) || ''}`;
       if (view && key === viewKey) {
-        titleEl.textContent = titleFor(route);
+        header.setTitle(headerTitle(route));
         view.update(route);
         return;
       }

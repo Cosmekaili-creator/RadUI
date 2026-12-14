@@ -1,40 +1,37 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
-/* RadUI frame: navigation (bottom tab bar under 900 px, side rail from 900 px), header
-   arrangement on phones, banners. Tokens live in tokens.css. Mobile first.
-   No inline styles anywhere: dynamic values go through classes or CSSOM custom properties. */
+/* RadUI frame: the side rail (240 px with labels from 1280 px, 72 px icons from 900 px), the bottom tab bar with its
+   "More" sheet under 900 px, the page templates and the banners. Tokens live in tokens.css.
+   No inline styles anywhere: dynamic values go through classes or CSSOM custom properties.
 
-/* ---------- navigation ---------- */
-.nav {
-  position: fixed; inset: auto 0 0 0; z-index: 20;
-  background: var(--surface); border-top: 1px solid var(--line);
-  padding-bottom: env(safe-area-inset-bottom, 0px);
-}
-.nav__list { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; }
-.nav__link {
-  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px;
-  min-height: var(--tabbar); padding: 0 var(--s1); text-decoration: none; color: var(--ink-3);
-  font-size: var(--fs-xs); font-weight: 550; text-align: center;
-}
-.nav__link:hover { color: var(--ink); }
-.nav__link[aria-current="page"] { color: var(--accent); }
-.nav__link[aria-current="page"] .icon { stroke-width: 2.1; }
-.nav :focus-visible { outline-offset: -3px; }
-.icon { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+   ONE DOM for the rail and the phone sheet (js/shell.js): #nav-more-sheet holds the Administration group, the foot
+   entries (Activity, Settings) and the account block. From 900 px it is `display: contents` (its children lay out in the
+   rail and the account menu is a popover over the account button); under 900 px it is the bottom sheet that the fifth
+   tab opens, and the account menu is shown expanded inside it. */
 
-/* room for the fixed tab bar under the content */
-.has-nav .frame { padding-bottom: calc(var(--tabbar) + env(safe-area-inset-bottom, 0px) + var(--s4)); }
 .frame { min-width: 0; display: flex; flex-direction: column; flex: 1; }
 
-/* ---------- header on phones: row 1 brand + sign-out, row 2 language, theme, Activity (never three rows) ---------- */
-.topbar__signout { flex: none; }
-@media (max-width: 599px) {
-  .brand { flex: 1; min-width: 0; }
-  .topbar__signout { order: 2; }
-  .topbar__tools { order: 3; }
+/* ---------- shared: entries, avatar, account text ---------- */
+.nav__list { display: grid; }
+.nav__link {
+  position: relative; display: flex; align-items: center; width: 100%; padding: 0; border: 0; background: transparent; font: inherit;
+  text-decoration: none; text-align: left; cursor: pointer;
 }
+.nav :focus-visible { outline-offset: -2px; }
+.nav__chev { display: none; }
+.avatar-dot {
+  display: inline-grid; place-items: center; width: 28px; height: 28px; flex: none; border-radius: 50%;
+  background: var(--info-soft); color: var(--info); font-size: var(--fs-12); font-weight: 700; text-transform: uppercase;
+}
+.avatar-dot--lg { width: 40px; height: 40px; font-size: var(--fs-16); }
+.account__text { display: grid; min-width: 0; line-height: 1.25; }
+.account__name { font-weight: 650; font-size: var(--fs-14); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.account__role { font-size: var(--fs-12); color: var(--ink-3); }
+.account__role:empty { display: none; }
+.menu__label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.account-menu__prefs p.menu__label { margin: 0; font-size: var(--fs-12); font-weight: 600; color: var(--ink-3); }
 
 /* ---------- banners (PWA states) ---------- */
-.banners { display: grid; gap: var(--s2); width: 100%; max-width: 960px; margin: 0 auto; padding: 0 var(--s4); }
+.banners { display: grid; gap: var(--s2); width: 100%; padding: 0 var(--gutter); }
 .banners:not(:has(.banner:not([hidden]))) { display: none; }
 .banner {
   display: flex; align-items: center; gap: var(--s2); margin-top: var(--s3);
@@ -45,33 +42,155 @@
 .banner--update { background: var(--surface); border-color: var(--accent); color: var(--ink); }
 .banner--update > span { flex: 1; min-width: 0; }
 
-/* Wide screens (split views: ctl.wide; the calendar: ctl.full) use the whole main width from 900 px, aligned to its
-   start edge. Centring them with a max-width left an empty gutter beside the list on 1440 and 1920 px screens.
-   Phones and narrow tablets keep the normal single column (.main, 960 px). */
-@media (min-width: 900px) {
-  .main--wide, .main--full { max-width: none; margin-left: 0; margin-right: 0; }
-  /* the status and alert banners sit above the screen: they follow its alignment instead of staying centred */
-  .regions:has(+ .main--wide), .regions:has(+ .main--full) { max-width: none; margin-left: 0; margin-right: 0; }
+/* ---------- page templates (the class of #main, chosen by the shell from the screen's controller) ----------
+   manage     document scrolling, content capped at 1616 px + 2 gutters, left-aligned (settings, diagnostics, collections, users, forms);
+              also what a controller that names no template gets
+   split      list + detail (contacts, groups, tasks); the same cap, locked to the viewport from 900 px
+   workspace  the calendar: no cap, locked to the viewport */
+.main { flex: 1; min-width: 0; width: 100%; padding: var(--s4) var(--gutter) var(--s8); outline: none; }
+.page--manage, .page--split { max-width: calc(1616px + 2 * var(--gutter)); }
+.page--workspace { max-width: none; }
+/* signed out: the login card centres in the whole page */
+#app:not(.has-nav) .main { max-width: none; padding-inline: 0; }
+/* ---------- phones: the bottom tab bar and the sheet of the "More" tab ---------- */
+@media (max-width: 899px) {
+  .nav {
+    position: fixed; inset: auto 0 0 0; z-index: 30; background: var(--surface); border-top: 1px solid var(--line);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  .nav .brand { display: none; }
+  .nav__list--main { grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
+  .nav__list--main .nav__link {
+    flex-direction: column; justify-content: center; gap: 3px; min-height: var(--tabbar); padding: 0 var(--s1);
+    color: var(--ink-3); font-size: var(--fs-11); font-weight: 600; text-align: center;
+  }
+  .nav__list--main .nav__link:hover, .nav__item--more .nav__link[aria-expanded="true"] { color: var(--ink); }
+  .nav__list--main .nav__link[aria-current="page"], .nav__list--main .nav__link[data-current="true"] { color: var(--ink); }
+  /* the icon sits in a pill that fills with the accent tint on the current tab */
+  .nav__list--main .nav__link .icon { box-sizing: content-box; width: 22px; height: 22px; padding: 4px 17px; border-radius: var(--r-pill); }
+  .nav__list--main .nav__link[aria-current="page"] .icon, .nav__list--main .nav__link[data-current="true"] .icon { background: var(--accent-soft); color: var(--accent-text); }
+  /* room for the fixed tab bar under the content */
+  .has-nav .frame { padding-bottom: calc(var(--tabbar) + env(safe-area-inset-bottom, 0px) + var(--s4)); }
+
+  /* while the sheet is open it (and its scrim) go above the toasts, which would otherwise cover its last row */
+  .nav:has(.nav__more[data-open="true"]) { z-index: 65; }
+  .nav__scrim { position: fixed; inset: 0; z-index: 35; padding: 0; border: 0; background: var(--scrim); cursor: pointer; }
+  .nav__more {
+    display: none; position: fixed; left: 0; right: 0; bottom: 0; z-index: 40; max-height: min(88dvh, 680px); overflow-y: auto; overscroll-behavior: contain;
+    grid-template-columns: minmax(0, 1fr) auto; align-content: start; column-gap: var(--s3);
+    padding: 0 var(--s4) calc(var(--s4) + env(safe-area-inset-bottom, 0px));
+    background: var(--raised); border-radius: var(--r-lg) var(--r-lg) 0 0; border-top: 1px solid var(--line); box-shadow: var(--e3);
+  }
+  .nav__more[data-open="true"] { display: grid; }
+  .sheet__grab { grid-column: 1 / -1; grid-row: 1; display: grid; place-items: center; width: 100%; height: var(--h-lg); border: 0; background: transparent; cursor: pointer; }
+  .sheet__grab::before { content: ""; width: 40px; height: 4px; border-radius: 2px; background: var(--line-strong); }
+  .nav__group, .rail__spacer, .account-menu__sep, .account-menu__settings, .account__btn { display: none; }
+  .nav__list--admin { grid-row: 3; grid-column: 1 / -1; }
+  .nav__list--foot { grid-row: 4; grid-column: 1 / -1; }
+  .nav__more .nav__link {
+    gap: var(--s4); min-height: 56px; padding: 0 var(--s2); border-radius: var(--r-md); color: var(--ink); font-size: var(--fs-16); font-weight: 600;
+  }
+  .nav__more .nav__link[aria-current="page"] { background: var(--accent-soft); }
+  .nav__more .nav__link .icon { width: 22px; height: 22px; color: var(--accent-text); }
+  .nav__more .nav__label { flex: 0 1 auto; min-width: 0; }
+  .nav__more .nav__badge { flex: none; margin-left: calc(-1 * var(--s2)); } /* the count sits beside the label (8 px, the row gap is 16) */
+  .nav__more .nav__chev { display: block; flex: none; margin-left: auto; color: var(--ink-3); } /* the chevron stays at the right edge */
+
+  /* the account block inside the sheet: who, sign out, then the preferences (grid areas, so the DOM stays in rail order) */
+  .account, .account-menu { display: contents; }
+  .account-menu__me .account__name { font-size: var(--fs-16); }
+  .account-menu__me .account__role { font-size: var(--fs-14); }
+  .account-menu__me { grid-row: 2; grid-column: 1; display: flex; align-items: center; gap: var(--s3); min-width: 0; padding: var(--s2) var(--s2) var(--s3); }
+  .account-menu__signout {
+    grid-row: 2; grid-column: 2; align-self: center; width: auto; display: inline-flex; align-items: center; gap: var(--s2); height: var(--h); padding: 0 var(--s3);
+    border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--surface); color: var(--danger); font-size: var(--fs-14); font-weight: 600; cursor: pointer;
+  }
+  .account-menu__signout .icon { color: var(--danger); }
+  .account-menu__prefs { grid-row: 5; grid-column: 1 / -1; display: grid; gap: var(--s2); margin-top: var(--s2); padding: var(--s3) var(--s2) 0; border-top: 1px solid var(--line); }
+  .account-menu__prefs .seg { width: 100%; height: var(--h); }
+  .account-menu__prefs .seg__item { flex: 1; justify-content: center; padding: 0 var(--s1); }
+
+  /* the back arrow from an admin page to the "More" sheet */
+  .backbar { position: relative; z-index: 2; height: 0; }
+  .backbar .btn { position: absolute; top: calc(var(--s4) + (var(--header-h) - var(--s2) - var(--h-lg)) / 2); left: calc(var(--gutter) - var(--s2)); width: var(--h-lg); height: var(--h-lg); }
+  /* the arrow and the page title share ONE row: the arrow floats over the start of the header, the title moves aside */
+  .frame:has(.backbar:not([hidden])) .ph__titles { padding-inline-start: calc(var(--h-lg) - var(--s2)); }
 }
 
-/* ---------- desktop: side rail ---------- */
+/* ---------- desktop and tablet: the side rail ---------- */
 @media (min-width: 900px) {
-  #app.has-nav { display: grid; grid-template-columns: var(--rail) minmax(0, 1fr); grid-template-rows: auto 1fr; }
-  #app.has-nav > .skip { grid-column: 1 / -1; }
-  #app.has-nav > .topbar { grid-column: 1 / -1; }
-  #app.has-nav > .nav { grid-column: 1; grid-row: 2; }
-  #app.has-nav > .frame { grid-column: 2; grid-row: 2; }
-  .has-nav .frame { padding-bottom: var(--s6); }
+  #app.has-nav { display: grid; grid-template-columns: var(--rail) minmax(0, 1fr); }
+  #app.has-nav > .nav { grid-column: 1; }
+  #app.has-nav > .frame { grid-column: 2; }
   .nav {
-    position: static; z-index: auto; border-top: 0; border-right: 1px solid var(--line);
-    padding: var(--s4) var(--s3); background: var(--surface-2); align-self: stretch;
+    position: sticky; top: 0; z-index: 30; height: 100dvh; display: flex; flex-direction: column; gap: var(--s1); overflow-y: auto; overflow-x: hidden;
+    padding: var(--s4) var(--s3); background: var(--surface-2); border-right: 1px solid var(--line);
   }
-  .nav__list { grid-auto-flow: row; grid-auto-columns: auto; gap: 2px; align-content: start; }
+  :root[data-theme="dark"] .nav { background: var(--bg); }
+  .nav__list { gap: 2px; }
+  .nav__item--more, .nav__scrim, .sheet__grab, .account-menu__me, .backbar { display: none; }
+  .nav__more { display: contents; }
+  .rail__spacer { flex: 1; }
   .nav__link {
-    flex-direction: row; justify-content: flex-start; gap: var(--s3); min-height: var(--tap);
-    padding: 0 var(--s3); border-radius: var(--r-md); font-size: var(--fs-md); color: var(--ink-2); text-align: left;
+    gap: var(--s3); height: 40px; padding: 0 var(--s3); border-radius: var(--r-sm); color: var(--ink-2); font-size: var(--fs-14); font-weight: 550;
   }
+  .nav__link .icon { width: 20px; height: 20px; color: var(--ink-3); }
+  .nav__link .nav__label { flex: 1; min-width: 0; }
   .nav__link:hover { background: var(--sunken); color: var(--ink); }
-  .nav__link[aria-current="page"] { background: var(--surface); color: var(--ink); box-shadow: inset 3px 0 0 var(--accent), 0 1px 2px rgb(0 0 0 / 0.06); }
-  .nav__link[aria-current="page"] .icon { color: var(--accent); }
+  .nav__link[aria-current="page"] { background: var(--accent-soft); color: var(--ink); font-weight: 650; }
+  .nav__link[aria-current="page"] .icon { color: var(--accent-text); }
+
+  .brand { display: flex; align-items: center; gap: 10px; height: 40px; min-height: 0; padding: 0 var(--s2); margin-bottom: var(--s4); text-decoration: none; color: var(--ink); flex: none; }
+  .brand__logo { width: 28px; height: 28px; border-radius: 7px; }
+  .brand__title { font-size: var(--fs-16); font-weight: 700; letter-spacing: -0.01em; }
+  .nav__group { margin-top: var(--s4); padding: 0 var(--s3) var(--s1); font-size: var(--fs-12); font-weight: 600; color: var(--ink-3); }
+
+  .account { display: block; position: relative; flex: none; margin-top: var(--s2); }
+  .account__btn {
+    display: flex; align-items: center; gap: 10px; width: 100%; padding: 8px; border: 1px solid var(--line); border-radius: var(--r-md);
+    background: var(--surface); color: var(--ink); font: inherit; text-align: left; cursor: pointer;
+  }
+  .account__btn:hover, .account__btn[aria-expanded="true"] { border-color: var(--line-strong); }
+  .account__chev { margin-left: auto; color: var(--ink-3); }
+  .account-menu { width: calc(var(--rail) - 24px); min-width: 216px; padding: 10px; }
+  .account-menu__prefs { display: grid; gap: 2px; }
+  .account-menu__prefs p.menu__label { margin: var(--s2) 4px 2px; }
+  .account-menu__prefs p.menu__label:first-child { margin-top: 0; }
+  .account-menu__prefs .seg { width: 100%; height: var(--h-sm); }
+  .account-menu__prefs .seg__item { flex: 1; justify-content: center; padding: 0 6px; }
+  .account-menu .menu__item { height: var(--h-md); }
+  .account-menu__signout:hover { background: var(--danger-soft); }
+}
+@media (min-width: 900px) and (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .nav { background: var(--bg); } }
+
+/* ---------- compact rail: 900 to 1279 px, icons with tooltips (the title of each entry) ---------- */
+@media (min-width: 900px) and (max-width: 1279px) {
+  .nav { align-items: center; padding: var(--s4) var(--s2); }
+  .brand { padding: 0; justify-content: center; }
+  .brand__title, .nav__label, .account__text {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap;
+  }
+  .nav__list { width: 100%; justify-items: center; }
+  .nav__link { width: 48px; height: 44px; justify-content: center; padding: 0; }
+  .nav__group { width: 32px; height: 1px; padding: 0; margin: var(--s3) 0; background: var(--line); font-size: 0; overflow: hidden; }
+  .nav__badge { position: absolute; top: 4px; right: 2px; min-width: 16px; height: 16px; margin: 0; font-size: 10px; }
+  .account { width: 100%; }
+  .account__btn { width: 48px; margin: 0 auto; justify-content: center; padding: 6px 0; }
+  .account__chev { display: none; }
+  .account-menu { width: 216px; }
+}
+
+/* touch screens ask for 44 px targets everywhere, rail included */
+@media (min-width: 900px) and (pointer: coarse) {
+  .nav__link { height: 44px; }
+  .account__btn { min-height: 44px; }
+  .account-menu .menu__item { height: 44px; }
+}
+
+/* workspace (the calendar) and split (list + detail: contacts, groups): from 900 px the frame is exactly the viewport and #main fills
+   what the banners leave; the screen's panes (the hour grid, the month, the list, the detail) scroll inside it. Phones keep the
+   document scrolling. */
+@media (min-width: 900px) {
+  .frame:has(:is(.page--workspace, .page--split)) { height: 100dvh; }
+  :is(.page--workspace, .page--split) { display: flex; flex-direction: column; min-height: 0; overflow: hidden; padding-bottom: var(--s6); }
 }

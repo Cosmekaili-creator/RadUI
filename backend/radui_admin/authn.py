@@ -9,9 +9,20 @@ as ``PROPFIND / Depth: 0``:
 * ``401``: unauthenticated;
 * anything else, or no answer: ``502 radicale_unexpected``.
 
-There is no cache: a disabled account or a changed password stops working on
-the next request. The backend never sends ``WWW-Authenticate`` (the browser
-must not open its own password dialog).
+The backend itself keeps no cache: it asks Radicale on every request. Radicale
+may cache successful logins (``[auth] cache_logins``; the recommended setting is
+120 seconds with ``cache_failed_logins_max_count = 0``), and then:
+
+* a changed password: the OLD password still authenticates for up to that time
+  after its last full check, on DAV and on this API alike (this API authenticates
+  through Radicale); the new password works at once;
+* a disabled account: this API refuses it on the next request (the account
+  record is checked), and the rights plugin drops all its collection rules on the
+  next request. For up to that time Radicale may still AUTHENTICATE the login,
+  which only gives the root listing (rule ``g010-root``): it reaches no collection.
+
+The backend never sends ``WWW-Authenticate`` (the browser must not open its own
+password dialog).
 
 Parsing rules: header at most 1 KiB, scheme ``Basic``, strict base64, UTF-8,
 the login must pass the login whitelist (lower case), the password at most 72

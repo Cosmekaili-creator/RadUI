@@ -3,6 +3,10 @@
 // again ONLY when the PUT of the original is known not to have been applied. Never "future occurrences lost".
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createPersist } from '../../../src/js/store/persist.js';
+import { createIdbBackend } from '../../../src/js/store/persist-idb.js';
+import { createFakeIdb } from './_fakeidb.mjs';
+import { createClock, tick } from './_helpers.mjs';
 import { CAL_A, ConflictError, DavError, baseOf, calls, makeCalEnv, model, opsLog, override, paris, single, weekly } from './_cal.mjs';
 
 const UID = 'series-1@example.org';
@@ -289,4 +293,35 @@ test('m6: a session that already ended sends nothing at all', async () => {
   const r = await env.writes.splitWrite({ collection: CAL_A, href: H, base, rid: RID });
   assert.equal(r.status, 'aborted');
   assert.deepEqual(puts(env), []);
+});
+
+test('a split from a HYDRATED store whose ETag is outdated: the original is not truncated, the tail is removed again, the result is a conflict', async () => {
+  const NAME = 'radui-cache-0123456789abcdef0123456789abcdef';
+  const idb = createFakeIdb();
+  const layer = async () => {
+    const clock = createClock();
+    const timers = { setTimeout: (fn, ms) => { const id = clock.setTimeout(fn, ms); return () => clock.clearTimeout(id); } };
+    const persist = createPersist({ backend: createIdbBackend({ name: NAME, factory: idb }), owner: NAME, timers, now: clock.now });
+    assert.equal(await persist.open(), true);
+    return { persist, clock };
+  };
+  const l1 = await layer();
+  await makeCalEnv({ items: { [H]: weekly(UID) }, persist: l1.persist });
+  await l1.persist.flush();
+  await tick();
+  await l1.clock.advance(80);
+  await tick();
+  const l2 = await layer();
+  const env = await makeCalEnv({ items: { [H]: weekly(UID) }, persist: l2.persist, load: false });
+  await env.stores.get(CAL_A).ready;
+  assert.equal(env.stores.get(CAL_A).fromCache, true);
+  const base = baseOf(env, H);
+  assert.ok(base, 'the copy holds the series');
+  env.server.outside(H, weekly(UID, { summary: 'Weekly sync v2' })); // the server moved on; no sync ran
+  env.server.calls.length = 0;
+  const r = await env.writes.splitWrite({ collection: CAL_A, href: H, base, rid: RID });
+  assert.equal(r.status, 'conflict');
+  assert.deepEqual(tails(env), [], 'no tail is left behind');
+  assert.match(env.server.at(H).text, /SUMMARY:Weekly sync v2/);
+  assert.doesNotMatch(env.server.at(H).text, /UNTIL/);
 });

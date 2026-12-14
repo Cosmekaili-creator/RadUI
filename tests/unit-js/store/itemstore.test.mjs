@@ -113,7 +113,7 @@ test('change events: sync and write events with the affected hrefs', async () =>
   const events = [];
   store.subscribe((e) => events.push(e));
   await store.sync({ reason: 'load' });
-  const syncEv = events.find((e) => e.type === 'sync');
+  const syncEv = events.find((e) => e.type === 'sync' && !e.partial);
   assert.equal(syncEv.ok, true);
   assert.equal(syncEv.changed, true);
   assert.equal(syncEv.reason, 'load');
@@ -254,4 +254,174 @@ test('createStores: one store per collection, registered with the session; dispo
   assert.equal(stores.all().length, 0);
   assert.equal(s1.disposed, true);
   assert.equal(s1.size, 0);
+});
+
+// ------------------------------------------------------------------ partial sync, seed, view (M1)
+
+function bigServer(n, chunk) {
+  const server = new FakeServer();
+  for (let i = 0; i < n; i++) server.seed(`c${i}.vcf`, card(`urn:uuid:c${i}`, `Person ${i}`));
+  server.chunkSize = chunk;
+  return server;
+}
+const mkBig = (n, chunk, opts = {}) => {
+  const server = bigServer(n, chunk);
+  const clock = createClock();
+  const store = createItemStore({ client: server.client, href: COLL, kind: 'addressbook', now: clock.now, ...opts });
+  return { server, clock, store };
+};
+
+test('a first sync of several chunks emits one partial event per chunk with progress and a growing view, then the final event', async () => {
+  const { store } = mkBig(5, 2);
+  const events = [];
+  const sizes = [];
+  store.subscribe((e) => {
+    events.push(e);
+    if (e.partial) sizes.push(store.size);
+  });
+  assert.equal(store.phase, 'empty');
+  const r = await store.sync({ reason: 'load' });
+  assert.equal(r.ok, true);
+  const partial = events.filter((e) => e.type === 'sync' && e.partial);
+  assert.equal(partial.length, 3);
+  assert.deepEqual(partial.map((e) => [e.upserted.length, e.progress.received, e.progress.total]), [[2, 2, 5], [2, 4, 5], [1, 5, 5]]);
+  assert.deepEqual(sizes, [2, 4, 5]);
+  assert.ok(partial.every((e) => e.view.phase === 'partial' && e.view.freshness === 'refreshing'));
+  const last = events.find((e) => e.type === 'sync' && !e.partial);
+  assert.equal(last.view.phase, 'ready');
+  assert.equal(last.upserted.length, 5, 'the final result still lists every item');
+  assert.equal(store.complete, true);
+  assert.equal(store.syncedThisSession, true);
+  assert.equal(store.progress, null);
+});
+
+test('a sync that fails after two chunks keeps them, is not complete, and the retry fetches only the rest', async () => {
+  const { store, server } = mkBig(6, 2);
+  server.chunkFail = { at: 2, error: new DavError('network', { message: 'down' }) };
+  const r = await store.sync({ reason: 'load' });
+  assert.equal(r.ok, false);
+  assert.equal(store.size, 4);
+  assert.equal(store.loaded, false);
+  assert.equal(store.complete, false);
+  assert.equal(store.view.phase, 'partial');
+  assert.equal(store.view.freshness, 'offline');
+  server.chunkFail = null;
+  server.calls.length = 0;
+  let asked = 0;
+  const orig = server.client.addressbookMultiget;
+  server.client.addressbookMultiget = (h, hrefs, o) => ((asked = hrefs.length), orig(h, hrefs, o));
+  const again = await store.sync({ reason: 'retry' });
+  assert.equal(again.ok, true);
+  assert.equal(asked, 2, 'only the two items that never arrived');
+  assert.equal(store.size, 6);
+  assert.equal(store.loaded, true);
+  assert.equal(store.view.freshness, 'fresh');
+});
+
+test('a local write during a chunked sync is not overwritten by a later chunk', async () => {
+  const { store, server } = mkBig(4, 2);
+  let gate;
+  const wait = new Promise((r) => (gate = r));
+  server.chunkGate = async (n) => {
+    if (n === 1) await wait;
+  };
+  const p = store.sync({ reason: 'load' });
+  await tick();
+  await tick();
+  assert.equal(store.size, 2, 'first chunk in, second held');
+  const target = server.href('c3.vcf'); // in the second chunk
+  const mine = card('urn:uuid:c3', 'Edited here');
+  store.applyWrite(target, { etag: '"mine"', text: mine });
+  gate();
+  await p;
+  assert.equal(store.get(target).text, mine);
+  assert.equal(store.get(target).etag, '"mine"');
+});
+
+test('seed() fills the store without marking it loaded or synced; the next sync still runs and completes it', async () => {
+  const { store, server } = mk();
+  assert.equal(store.seed([{ href: server.href('a.vcf'), etag: server.get('a.vcf').etag, text: A }]), 1);
+  assert.equal(store.size, 1);
+  assert.equal(store.loaded, false);
+  assert.equal(store.complete, false);
+  assert.equal(store.syncedThisSession, false);
+  assert.equal(store.view.phase, 'partial');
+  const r = await store.sync({ reason: 'load' });
+  assert.equal(r.ok, true);
+  assert.equal(store.size, 2);
+  assert.equal(store.loaded, true);
+  assert.equal(store.syncedThisSession, true);
+});
+
+test('reload() of a store with 600 items in two chunks ends with exactly the server items; vanished ones are gone', async () => {
+  const { store, server } = mkBig(600, 500);
+  await store.sync({ reason: 'load' });
+  assert.equal(store.size, 600);
+  server.items.delete(server.href('c0.vcf')); // vanished without a tombstone
+  server.chunkSize = 100;
+  const events = [];
+  store.subscribe((e) => events.push(e));
+  const r = await store.reload({ reason: 'test' });
+  assert.equal(r.ok, true);
+  assert.equal(store.size, 599);
+  assert.equal(store.has(server.href('c0.vcf')), false);
+  assert.ok(events.some((e) => e.partial), 'chunks were applied progressively');
+  assert.equal(store.loaded, true);
+});
+
+test('a reload that fails after its first chunk is not complete, and reports the items it dropped and did not bring back', async () => {
+  const { store, server } = mkBig(6, 2);
+  await store.sync({ reason: 'load' });
+  assert.equal(store.complete, true);
+  server.chunkFail = { at: 2, error: new DavError('network', { message: 'down' }) };
+  const events = [];
+  store.subscribe((e) => events.push(e));
+  const r = await store.reload({ reason: 'test' });
+  assert.equal(r.ok, false);
+  assert.equal(store.size, 4);
+  assert.equal(store.loaded, false);
+  assert.equal(store.complete, false);
+  const failed = events.find((e) => e.type === 'sync' && e.ok === false);
+  assert.equal(failed.removed.length, 2, 'the two items the reload had cleared and not re-fetched');
+  for (const h of failed.removed) assert.equal(store.has(h), false);
+  server.chunkFail = null;
+  const again = await store.sync({ reason: 'retry' });
+  assert.equal(again.ok, true);
+  assert.equal(store.size, 6);
+  assert.equal(store.complete, true);
+});
+
+test('a reload reports the items it cleared that the server no longer has as removed', async () => {
+  const { store, server } = mkBig(4, 2);
+  await store.sync({ reason: 'load' });
+  server.items.delete(server.href('c1.vcf'));
+  const r = await store.reload({ reason: 'test' });
+  assert.deepEqual(r.removed, [server.href('c1.vcf')]);
+});
+
+test('a collection lost after some chunks keeps their ETags, so a later sync still sees their deletion', async () => {
+  const { store, server } = mkBig(6, 2);
+  server.chunkFail = { at: 1, error: new DavError('notfound', { status: 404 }) };
+  const lost = await store.sync({ reason: 'load' });
+  assert.equal(lost.status, 'missing');
+  assert.equal(store.size, 2, 'the first chunk stays');
+  const kept = store.hrefs()[0];
+  server.chunkFail = null;
+  server.items.delete(kept); // deleted on the server while it was unreachable
+  store.revive();
+  const again = await store.sync({ reason: 'retry' });
+  assert.equal(again.ok, true);
+  assert.equal(store.has(kept), false, 'the deletion is detected');
+  assert.equal(store.size, 5);
+});
+
+test('the registry tells its subscribers when a store is dropped', async () => {
+  const server = new FakeServer();
+  const stores = createStores({ client: server.client, session: createSession({ login: 'alice', storage: fakeStorage() }) });
+  const seen = [];
+  const off = stores.subscribe((ev) => seen.push(ev));
+  stores.open({ href: COLL, kind: 'addressbook' });
+  assert.equal(stores.drop(COLL), true);
+  assert.deepEqual(seen, [{ type: 'drop', href: COLL }]);
+  off();
 });

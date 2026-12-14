@@ -50,7 +50,22 @@ old code until you restart it.
    the version is in range; `curl -s -H 'Host: <name>' http://127.0.0.1:<backend port>/ui/api/health`
    shows `"active": true`; a real client still syncs; `radui-admin-cli smoke ...` passes (see
    `deploy/CUTOVER.md` step 8).
-8. After a successful run on a new series, extend `TESTED_SERIES` in the plugin and the CI matrix
+8. **Check the two request guards** (collection `MOVE` refused, `MKCALENDAR`/`MKCOL`/`PUT` of a
+   whole collection refused over orphan grants): `radui-admin-cli check-radicale` prints `guards move=... create=...` and fails
+   when the installed plugin has none; after the restart `journalctl -u radicale` shows the
+   WARNING lines `collection-move guard active` (or `not needed` on a Radicale that cannot move
+   collections) and `orphan-grant guard active`. If Radicale can move collections but the hook
+   `ApplicationPartMove._move_collection` is gone, or the `do_MKCALENDAR`/`do_MKCOL`/`do_PUT`
+   signatures changed, the plugin refuses to start: fix the plugin, do not fall back. **Then list
+   every caller of `create_collection(` and `move_collection(` in `radicale/app/*.py`** (the plugin
+   test `RadicaleCallers` in `backend/tests/plugin/test_guards.py` does it): create must be exactly
+   `mkcol`, `mkcalendar`, `put` and `__init__` (principal creation), move exactly `move`. A new
+   caller is a new way to create or rename a collection that the guards do not cover: guard it
+   before the upgrade goes live. Also check that `[sharing] type` is still `none` (unsupported,
+   the plugin warns at startup). Note that
+   `type = from_file` (the fallback below) **loses both guards**: collection rename and
+   re-creation over orphan grants work again until the plugin is back.
+9. After a successful run on a new series, extend `TESTED_SERIES` in the plugin and the CI matrix
    in the same change that records the result.
 
 If the plugin cannot be made to work quickly, set `[rights] type = from_file` and restart: the

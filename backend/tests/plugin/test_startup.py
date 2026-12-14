@@ -161,8 +161,8 @@ class UnreadableFile(unittest.TestCase):
         cls.addClassCleanup(cls.inst.close)
         data, cls.token = good_rights(1, GRANT_AA)
         cls.inst.atomic_write(cls.inst.rights_path, data)
+        cls.inst.seed_calendar("alice", "cal-aa")
         assert cls.inst.start(), cls.inst.log()
-        assert cls.inst.make_calendar("alice", "cal-aa").status == 201
 
     @classmethod
     def tearDownClass(cls):

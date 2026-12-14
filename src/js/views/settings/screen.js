@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// Settings (`#/settings`): your account, your own password (administrators only in this version),
-// language, and "sign out and forget this device". WP B3b adds the calendar preferences section by
-// appending its builder to SECTIONS below (each builder returns one <section>; preferences go through
-// env.prefs, which is per login and applies without a reload).
+// Settings (`#/settings`, the manage template of the redesign R4b): a page header (title, the status line as its sub-line) and two
+// stacks of cards, as in the mockup. Left: your account, appearance (language and theme, in step with the account menu), this device
+// (stay signed in, the local copy), about. Right: your own password (administrators only in this version), the calendar and clock
+// preferences (views/settings/calendar.js), the session (sign out, sign out and forget this device, diagnostics). Each builder
+// returns one card; preferences go through env.prefs, which is per login and applies without a reload.
 //
 // Own password (D-R3-10): the account service has no self-service endpoint yet, so an administrator
 // changes their own password through the admin endpoint (`POST accounts/{login}/password`) and the
@@ -11,20 +12,28 @@
 // "Ask an administrator to reset your password". The password never reaches the Activity log, the
 // console or a URL.
 //
-// Test ids: settings-screen, settings-status, settings-account (+ settings-account-login|name|type|admin),
-// settings-password, own-password-form, field-own-pw, field-own-pw2, btn-own-password-save,
-// btn-own-password-generate, own-password-status, own-password-error, own-password-admin-only,
-// settings-language (settings-lang-en|fr), settings-calendar (settings-tz-display, settings-first-weekday, settings-24h,
-// settings-birthdays, settings-bday-hide-duplicates, settings-cal-status), settings-device, btn-sign-out-forget, settings-diagnostics-link,
-// dialog-password-once, generated-password, btn-copy-password, copy-status, field-pw-saved, btn-password-saved,
-// settings-about (about-version, about-source-link, about-source-none).
+// Test ids: settings-screen, page-header, settings-status, settings-account (+ settings-avatar, settings-account-name|login|type|admin|ownspace),
+// settings-appearance (settings-language with settings-lang-en|fr, settings-theme with settings-theme-auto|light|dark),
+// settings-device (settings-stay, settings-cache-text | settings-cache-off | settings-cache-none, btn-cache-clear),
+// settings-about (about-version, about-source-link, about-source-none),
+// settings-password, own-password-form, field-own-pw, field-own-pw2, btn-own-password-save, btn-own-password-generate,
+// own-password-status, own-password-error, own-password-admin-only, dialog-password-once, generated-password, btn-copy-password,
+// copy-status, field-pw-saved, btn-password-saved,
+// settings-calendar (settings-tz-display, settings-first-weekday, settings-24h with settings-24h-auto|24|12, settings-birthdays,
+// settings-bday-hide-duplicates, settings-cal-status),
+// settings-session (settings-sign-out, btn-sign-out-forget, settings-diagnostics-link).
 //
 // About: the version comes from `app.buildInfo()` (build-info.json of a built tree; none in a source tree:
 // "development build"); the source link is the configured `sourceUrl` (https: only, re-checked here), or a
 // neutral sentence when it is empty (AGPL section 13).
 
-import { formField, h } from '../../ui.js';
+import { fill, formField, h } from '../../ui.js';
+import { createAvatar } from '../../widgets/avatar.js';
+import { card, srow } from '../../widgets/card.js';
 import { oneTimeDialog } from '../../widgets/dialogs.js';
+import { icon } from '../../widgets/icons.js';
+import { pageHeader } from '../../widgets/pagehead.js';
+import { choiceSeg } from '../../widgets/seg.js';
 import { lastBookKey } from '../../session.js';
 import { calendarSection } from './calendar.js';
 import { isHttpsUrl } from '../../config.js';
@@ -55,39 +64,45 @@ export function checkPasswords(pw, pw2, encoder = new TextEncoder()) {
 function accountSection(env) {
   const { t } = env;
   const rows = {};
-  const dl = h('dl', { class: 'settings__facts' });
-  for (const [name, key] of [['login', 'settings.account.login'], ['name', 'settings.account.name'], ['type', 'settings.account.type'], ['admin', 'settings.account.admin']]) {
+  const dl = h('dl', { class: 'dl' });
+  for (const [name, key] of [['type', 'settings.account.type'], ['admin', 'settings.account.admin'], ['ownspace', 'settings.account.ownSpace']]) {
     rows[name] = h('dd', { testid: `settings-account-${name}` });
     dl.append(h('dt', null, t(key)), rows[name]);
   }
-  rows.login.textContent = env.login;
-  const note = h('p', { class: 'settings__note', testid: 'settings-account-note', role: 'status' }, t('settings.account.loading'));
-  const section = h('section', { class: 'settings__section', testid: 'settings-account', 'aria-labelledby': 'settings-account-title' }, h('h2', { class: 'section-title', id: 'settings-account-title' }, t('settings.account.title')), dl, note);
+  const avatarSlot = h('div', { class: 'me__avatar' }, createAvatar({ name: env.login, uid: env.login, size: 'lg', testid: 'settings-avatar' }));
+  const nameEl = h('p', { class: 'me__name', testid: 'settings-account-name' }, env.login);
+  const loginEl = h('p', { class: 'muted', testid: 'settings-account-login' }, env.login);
+  const hero = h('div', { class: 'me' }, avatarSlot, h('div', { class: 'me__text' }, nameEl, loginEl));
+  const note = h('p', { class: 'muted small', testid: 'settings-account-note', role: 'status' }, t('settings.account.loading'));
+  const c = card({ title: t('settings.account.title'), titleId: 'settings-account-title', testid: 'settings-account', body: [hero, dl, note] });
   env.whenMe((me) => {
     if (!me) {
       note.textContent = t('settings.account.unavailable');
       return;
     }
     note.textContent = '';
-    rows.login.textContent = me.login;
-    rows.name.textContent = me.displayName;
+    note.hidden = true;
+    fill(avatarSlot, createAvatar({ name: me.displayName || me.login, uid: me.login, size: 'lg', testid: 'settings-avatar' }));
+    nameEl.textContent = me.displayName || me.login;
+    loginEl.textContent = me.login;
     rows.type.textContent = me.type === 'bot' ? t('account.type.bot') : me.type === 'person' ? t('account.type.person') : '';
     rows.admin.textContent = me.admin ? t('common.yes') : t('common.no');
+    rows.ownspace.textContent = t(me.ownSpace ? 'common.yes' : 'common.no');
   });
-  return section;
+  return c.el;
 }
 
 function passwordSection(env) {
   const { t } = env;
-  const section = h('section', { class: 'settings__section', testid: 'settings-password', 'aria-labelledby': 'settings-password-title' }, h('h2', { class: 'section-title', id: 'settings-password-title' }, t('settings.password.title')));
+  const c = card({ title: t('settings.password.title'), titleId: 'settings-password-title', testid: 'settings-password', bodyClass: 'form-stack' });
   env.whenMe((me) => {
     if (!me || !me.admin) {
-      section.append(h('p', { class: 'settings__note', testid: 'own-password-admin-only' }, t('settings.password.adminOnly')));
+      c.bodyEl.append(h('p', { class: 'muted', testid: 'own-password-admin-only' }, t('settings.password.adminOnly')));
       return;
     }
-    section.append(buildPasswordForm(env, me));
+    c.bodyEl.append(buildPasswordForm(env, me));
   });
-  return section;
+  return c.el;
 }
 
 function buildPasswordForm(env, me) {
@@ -97,10 +112,10 @@ function buildPasswordForm(env, me) {
   const f1 = formField({ id: 'field-own-pw', label: t('settings.password.new'), control: pw, hint: t('settings.password.hint'), testid: 'field-own-pw' });
   const f2 = formField({ id: 'field-own-pw2', label: t('settings.password.repeat'), control: pw2, testid: 'field-own-pw2' });
   const save = h('button', { type: 'submit', class: 'btn btn--primary', testid: 'btn-own-password-save', write: true }, t('settings.password.save'));
-  const gen = h('button', { type: 'button', class: 'btn', testid: 'btn-own-password-generate', write: true }, t('settings.password.generate'));
-  const status = h('p', { class: 'settings__note', role: 'status', testid: 'own-password-status' });
+  const gen = h('button', { type: 'button', class: 'btn btn--quiet', testid: 'btn-own-password-generate', write: true }, icon('key'), t('settings.password.generate'));
+  const status = h('p', { class: 'muted small', role: 'status', testid: 'own-password-status' });
   const alert = h('p', { class: 'field__error', role: 'alert', testid: 'own-password-error', hidden: true });
-  const form = h('form', { class: 'settings__form', testid: 'own-password-form', novalidate: true }, h('p', { class: 'settings__note' }, t('settings.password.intro')), f1.el, f2.el, h('div', { class: 'settings__actions' }, save, gen), status, alert);
+  const form = h('form', { class: 'form-stack', testid: 'own-password-form', novalidate: true }, h('p', { class: 'muted small' }, t('settings.password.intro')), f1.el, f2.el, h('div', { class: 'actions-row' }, gen, h('span', { class: 'grow' }), save), status, alert);
   let busy = false;
 
   const setBusy = (on) => {
@@ -182,7 +197,7 @@ function buildPasswordForm(env, me) {
 
 function showOnce(env, password) {
   const { t } = env;
-  const copyStatus = h('p', { class: 'settings__note', role: 'status', testid: 'copy-status' });
+  const copyStatus = h('p', { class: 'muted small', role: 'status', testid: 'copy-status' });
   const copy = h(
     'button',
     {
@@ -215,53 +230,99 @@ function showOnce(env, password) {
   });
 }
 
-function languageSection(env) {
+function appearanceSection(env) {
   const { t, app } = env;
-  const group = h('fieldset', { class: 'settings__radios', testid: 'settings-language' }, h('legend', null, t('settings.language.title')));
-  for (const code of ['en', 'fr']) {
-    const radio = h('input', { type: 'radio', name: 'settings-lang', value: code, testid: `settings-lang-${code}`, checked: app.lang === code });
-    radio.addEventListener('change', () => {
-      if (radio.checked) app.setLanguage(code);
+  const langSeg = choiceSeg({
+    name: 'settings-lang',
+    legend: t('settings.language.title'),
+    options: ['en', 'fr'].map((code) => ({ value: code, label: t(`settings.language.${code}`) })),
+    value: app.lang,
+    testid: 'settings-language',
+    optionTestid: (v) => `settings-lang-${v}`,
+    onChange: (code) => app.setLanguage(code),
+  });
+  const rows = [srow({ label: t('settings.language.title'), control: langSeg.el, id: 'settings-lang-row' }).el];
+  if (typeof app.setTheme === 'function') {
+    const themeSeg = choiceSeg({
+      name: 'settings-theme-pref',
+      legend: t('shell.theme'),
+      options: [
+        { value: 'auto', label: t('theme.auto') },
+        { value: 'light', label: t('theme.light') },
+        { value: 'dark', label: t('theme.dark') },
+      ],
+      value: typeof app.theme === 'function' ? app.theme() : 'auto',
+      testid: 'settings-theme',
+      optionTestid: (v) => `settings-theme-${v}`,
+      onChange: (v) => app.setTheme(v),
     });
-    group.append(h('label', { class: 'radio' }, radio, h('span', null, t(`settings.language.${code}`))));
+    // the account menu (or another control) changes the theme too: this control follows
+    if (typeof app.onThemeChange === 'function') env.cleanup.push(app.onThemeChange((v) => themeSeg.setValue(v)));
+    rows.push(srow({ label: t('shell.theme'), help: t('settings.theme.help'), control: themeSeg.el, id: 'settings-theme-row' }).el);
   }
-  return h('section', { class: 'settings__section' }, group);
+  return card({ title: t('settings.appearance.title'), titleId: 'settings-appearance-title', testid: 'settings-appearance', bodyClass: 'srows', body: rows }).el;
 }
 
 function aboutSection(env) {
   const { t, app } = env;
   const version = h('dd', { testid: 'about-version' }, t('settings.about.versionLoading'));
-  const dl = h(
-    'dl',
-    { class: 'settings__facts' },
-    h('dt', null, t('settings.about.app')),
-    h('dd', null, t('settings.about.appName')),
-    h('dt', null, t('settings.about.version')),
-    version,
-    h('dt', null, t('settings.about.licence')),
-    h('dd', null, t('settings.about.licenceName')),
-  );
+  const dl = h('dl', { class: 'dl' }, h('dt', null, t('settings.about.app')), h('dd', null, t('settings.about.appName')), h('dt', null, t('settings.about.version')), version, h('dt', null, t('settings.about.licence')), h('dd', null, t('settings.about.licenceName')));
   const url = typeof app.sourceUrl === 'string' && isHttpsUrl(app.sourceUrl) ? app.sourceUrl : '';
   const source = url
-    ? h(
-        'p',
-        { class: 'settings__note' },
-        t('settings.about.sourceIntro'),
-        ' ',
-        h('a', { class: 'settings__link', href: url, rel: 'noopener noreferrer', target: '_blank', testid: 'about-source-link' }, url),
-      )
-    : h('p', { class: 'settings__note', testid: 'about-source-none' }, t('settings.about.sourceNone'));
+    ? h('p', { class: 'muted small' }, t('settings.about.sourceIntro'), ' ', h('a', { class: 'settings__link', href: url, rel: 'noopener noreferrer', target: '_blank', testid: 'about-source-link' }, url))
+    : h('p', { class: 'muted small', testid: 'about-source-none' }, t('settings.about.sourceNone'));
   Promise.resolve(app.buildInfo ? app.buildInfo() : null)
     .catch(() => null)
     .then((info) => {
       if (env.disposed()) return;
       version.textContent = info && info.source ? info.source : t('settings.about.versionDev');
     });
-  return h('section', { class: 'settings__section', testid: 'settings-about', 'aria-labelledby': 'settings-about-title' }, h('h2', { class: 'section-title', id: 'settings-about-title' }, t('settings.about.title')), dl, source);
+  return card({ title: t('settings.about.title'), titleId: 'settings-about-title', testid: 'settings-about', body: [dl, source] }).el;
 }
 
+/** This device: whether the sign-in is kept here ("Stay signed in", read-only: it is chosen at sign-in), and the local copy with the way to clear it. */
 function deviceSection(env) {
   const { t, app } = env;
+  const stayOn = Boolean(app.auth && typeof app.auth.describe === 'function' && app.auth.describe().where === 'local');
+  const stay = h('span', { class: ['chip', stayOn ? 'chip--ok' : 'chip--outline'], testid: 'settings-stay', 'data-value': stayOn ? 'on' : 'off' }, t(stayOn ? 'settings.device.stayOn' : 'settings.device.stayOff'));
+  const rows = [srow({ label: t('settings.device.stay'), help: t('settings.device.stayHelp'), control: stay, id: 'settings-stay-row' }).el];
+  // The local data cache (only with "Stay signed in"): what it is, and the way to throw it away without signing out.
+  if (app.cache) {
+    let note = null;
+    let clearBtn = null;
+    // decided by the remembered credential, not by what the store layer has opened so far (a reload on this screen has opened nothing)
+    if (app.cache.expected()) {
+      note = { key: app.cache.turnedOff() ? 'settings.cache.off' : 'settings.cache.text', testid: app.cache.turnedOff() ? 'settings-cache-off' : 'settings-cache-text' };
+      clearBtn = h(
+        'button',
+        {
+          type: 'button',
+          class: 'btn',
+          testid: 'btn-cache-clear',
+          on: {
+            click: () => {
+              clearBtn.disabled = true;
+              Promise.resolve()
+                .then(() => app.cache.clear())
+                .catch(() => {})
+                .then(() => {
+                  if (!env.disposed()) app.feedback.setStatus(t('settings.cache.cleared'));
+                });
+            },
+          },
+        },
+        t('settings.cache.clear'),
+      );
+    } else note = { key: 'settings.cache.none', testid: 'settings-cache-none' };
+    rows.push(srow({ label: t('settings.cache.title'), help: t(note.key), helpTestid: note.testid, control: clearBtn, id: 'settings-cache-row' }).el);
+  }
+  return card({ title: t('settings.device.title'), titleId: 'settings-device-title', testid: 'settings-device', bodyClass: 'srows', body: rows }).el;
+}
+
+/** Session: the plain sign-out, "sign out and forget this device" (removes this account's saved preferences first), and the way to the diagnostics. */
+function sessionSection(env) {
+  const { t, app } = env;
+  const out = h('button', { type: 'button', class: 'btn', testid: 'settings-sign-out', on: { click: () => app.signOut() } }, icon('logout'), t('nav.signOut'));
   const forget = h(
     'button',
     {
@@ -281,17 +342,20 @@ function deviceSection(env) {
     },
     t('settings.device.forget'),
   );
-  return h(
-    'section',
-    { class: 'settings__section', testid: 'settings-device', 'aria-labelledby': 'settings-device-title' },
-    h('h2', { class: 'section-title', id: 'settings-device-title' }, t('settings.device.title')),
-    h('p', { class: 'settings__note' }, t('settings.device.text')),
-    h('div', { class: 'settings__actions' }, forget, h('a', { class: 'btn', href: '#/debug', testid: 'settings-diagnostics-link' }, t('settings.device.diagnostics'))),
-  );
+  const diag = h('a', { class: 'btn', href: '#/debug', testid: 'settings-diagnostics-link' }, icon('pulse'), t('settings.device.diagnostics'));
+  const rows = [
+    srow({ label: t('nav.signOut'), help: t('settings.session.signOutHelp'), control: out, id: 'settings-signout-row' }).el,
+    srow({ label: t('settings.session.forget'), help: t('settings.device.text'), control: forget, id: 'settings-forget-row', stack: true }).el,
+    srow({ label: t('nav.debug'), help: t('settings.session.diagHelp'), control: diag, id: 'settings-diag-row' }).el,
+  ];
+  return card({ title: t('settings.session.title'), titleId: 'settings-session-title', testid: 'settings-session', bodyClass: 'srows', body: rows }).el;
 }
 
-/** Section builders in display order (the calendar preferences builder is views/settings/calendar.js, WP B3b). */
-const SECTIONS = [accountSection, passwordSection, languageSection, calendarSection, deviceSection, aboutSection];
+/** The two stacks of cards in display order (the calendar builder is views/settings/calendar.js, WP B3b). */
+const STACKS = [
+  [accountSection, appearanceSection, deviceSection, aboutSection],
+  [passwordSection, calendarSection, sessionSection],
+];
 
 // -------------------------------------------------------------------- screen
 
@@ -306,24 +370,27 @@ export function mount(ctx) {
     if (meState.done) fn(meState.me);
     else meWaiters.push(fn);
   };
-  const env = { t, tp: ctx.tp, app, login, prefs, whenMe, disposed: () => disposed };
-  const status = h('p', { class: 'settings__status', role: 'status', testid: 'settings-status' }, t('settings.status', { login }));
-  const page = h('section', { class: 'settings', testid: 'settings-screen', 'aria-labelledby': 'settings-title' }, h('h1', { class: 'page-title', id: 'settings-title', tabindex: '-1' }, t('settings.title')), status);
-  for (const build of SECTIONS) page.append(build(env));
-  root.append(page);
+  const cleanup = [];
+  const env = { t, tp: ctx.tp, app, login, prefs, whenMe, cleanup, disposed: () => disposed };
+  const header = pageHeader({ title: t('settings.title'), titleId: 'settings-title', sub: t('settings.status', { login }), subTestid: 'settings-status' });
+  header.subEl.setAttribute('role', 'status');
+  const stacks = STACKS.map((builders) => h('div', { class: 'stack' }, builders.map((build) => build(env))));
+  root.append(h('section', { class: 'mg settings', testid: 'settings-screen', 'aria-labelledby': 'settings-title' }, header.el, h('div', { class: 'cards2' }, ...stacks)));
   Promise.resolve(app.getMe ? app.getMe() : null)
     .catch(() => null)
     .then((me) => {
       if (disposed) return;
       meState = { done: true, me: me || null };
-      if (me && me.admin) status.textContent = t('settings.status.admin', { login: me.login });
+      if (me && me.admin) header.setSub(t('settings.status.admin', { login: me.login }));
       for (const fn of meWaiters.splice(0)) fn(meState.me);
     });
   return {
     title: t('settings.title'),
+    template: 'manage',
     update() {},
     dispose() {
       disposed = true;
+      for (const stop of cleanup.splice(0)) stop();
     },
   };
 }

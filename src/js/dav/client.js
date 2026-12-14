@@ -15,6 +15,7 @@
 import { NS, parseXml, find, findAll, text, is } from './xml.js';
 import * as RQ from './requests.js';
 import { DavError, ConflictError, kindForStatus, encodeSegment, toLf, toCrlf } from './http.js';
+import { createLimiter } from './limit.js';
 
 const { PROP } = RQ;
 const XML_HEADERS = { 'Content-Type': RQ.XML_CONTENT_TYPE };
@@ -151,19 +152,54 @@ function toConflict(e, href, sentEtag) {
 // ----------------------------------------------------------------- client
 
 /**
- * @param {ReturnType<import('./http.js').createTransport>} transport
- * @param {{multigetChunk?: number}} [opts]
+ * Hrefs of one multiget in chunks: a small first chunk (fast first paint), one medium chunk (`second`, default `size`: the
+ * parse and apply of the first big response run on cold code, so a ramp keeps that task short), then bigger ones.
  */
-export function createClient(transport, { multigetChunk = 100 } = {}) {
+export function planChunks(list, first, size, second = size) {
+  const out = [];
+  let i = 0;
+  if (list.length) {
+    out.push(list.slice(0, first));
+    i = first;
+  }
+  if (i < list.length) {
+    out.push(list.slice(i, i + second));
+    i += second;
+  }
+  for (; i < list.length; i += size) out.push(list.slice(i, i + size));
+  return out;
+}
+
+/**
+ * @param {ReturnType<import('./http.js').createTransport>} transport
+ * @param {object} [opts]
+ * @param {number} [opts.multigetFirst] size of the first multiget chunk (default 100)
+ * @param {number} [opts.multigetSecond] size of the second chunk (default 250: the first big response is parsed by code that is not warm yet)
+ * @param {number} [opts.multigetChunk] size of every later chunk (default 500)
+ * @param {number} [opts.multigetParallel] chunks in flight per call, 1 to 3 (default 1: Radicale holds the GIL, so
+ *        parallel multigets are slower in total than one big one, see docs/store.md)
+ * @param {number} [opts.reportLimit] REPORT requests in flight per client (default 6); writes are never limited
+ * @param {(() => Promise<void>) | null} [opts.yieldFn] gives the event loop back (the shell passes store/yield.js `yieldToMain`; dav/ imports
+ *        nothing from store/). With it, a multiget with `onChunk` yields once per chunk between the XML parse and the apply, and once after the last
+ *        chunk, so no single task holds the parse of a big response plus everything the apply sets off. Without it nothing yields.
+ */
+export function createClient(transport, { multigetFirst = 100, multigetSecond = 250, multigetChunk = 500, multigetParallel = 1, reportLimit = 6, yieldFn = null } = {}) {
   const norm = transport.normalize;
+  const first = Math.max(1, Math.floor(multigetFirst) || 100);
+  const size = Math.max(1, Math.floor(multigetChunk) || 500);
+  const second = Math.min(size, Math.max(1, Math.floor(multigetSecond) || 250)); // never above the later chunks
+  const parallel = Math.max(1, Math.min(3, Math.floor(multigetParallel) || 1));
+  const reports = createLimiter(reportLimit);
 
   async function dav(rq, href, { headers } = {}) {
-    const r = await transport.request(rq.method, href, {
-      headers: { ...XML_HEADERS, ...(headers || {}) },
-      body: rq.body,
-      depth: rq.depth,
-    });
-    return r;
+    const send = () =>
+      transport.request(rq.method, href, {
+        headers: { ...XML_HEADERS, ...(headers || {}) },
+        body: rq.body,
+        depth: rq.depth,
+      });
+    // only REPORTs queue behind each other (background syncs); PROPFIND, MKCALENDAR and the rest go straight out
+    return rq.method === 'REPORT' ? reports.run(send) : send();
   }
 
   async function multistatus(rq, href) {
@@ -194,30 +230,63 @@ export function createClient(transport, { multigetChunk = 100 } = {}) {
     return items;
   }
 
-  async function multiget(collectionHref, hrefs, builder, dataProp) {
+  /**
+   * calendar-/addressbook-multiget of many hrefs: the first `multigetFirst`, then chunks of `multigetChunk`, with at
+   * most `multigetParallel` chunks in flight. `onChunk({items, missing, done, total})` runs once per completed chunk (in
+   * completion order); the result is the aggregate. On the first error no new chunk starts and the call rejects (the
+   * chunks already delivered stay delivered).
+   */
+  async function multiget(collectionHref, hrefs, builder, dataProp, { onChunk } = {}) {
     const coll = norm(collectionHref);
     const wanted = [...new Set(hrefs.map((h) => inCollection(coll, h)))];
     const items = [];
     const missing = [];
-    for (let i = 0; i < wanted.length; i += multigetChunk) {
-      const chunk = wanted.slice(i, i + multigetChunk);
-      const ms = await multistatus(builder(chunk), coll);
-      const seen = new Set();
-      for (const r of ms.responses) {
-        if (!r.hrefs.length) continue;
-        const href = norm(r.hrefs[0]);
-        const data = getProp(r, dataProp);
-        if (data) {
-          seen.add(href);
-          items.push({ href, etag: nonEmpty(getProp(r, PROP.getetag)), text: toLf(text(data)) });
-        } else if (r.status === 404 || r.propstats.some((p) => p.status === 404)) {
-          seen.add(href);
-          missing.push(href);
+    const chunks = planChunks(wanted, first, size, second);
+    let next = 0;
+    let done = 0;
+    let failure = null;
+    const worker = async () => {
+      while (failure === null && next < chunks.length) {
+        const chunk = chunks[next++];
+        try {
+          const ms = await multistatus(builder(chunk), coll);
+          if (onChunk && yieldFn) await yieldFn(); // the parse above and the extraction and apply below are tasks of their own
+          const seen = new Set();
+          const got = [];
+          const gone = [];
+          for (const r of ms.responses) {
+            if (!r.hrefs.length) continue;
+            const href = norm(r.hrefs[0]);
+            const data = getProp(r, dataProp);
+            if (data) {
+              seen.add(href);
+              got.push({ href, etag: nonEmpty(getProp(r, PROP.getetag)), text: toLf(text(data)) });
+            } else if (r.status === 404 || r.propstats.some((p) => p.status === 404)) {
+              seen.add(href);
+              gone.push(href);
+            }
+          }
+          // anything the server silently omitted counts as missing
+          for (const h of chunk) if (!seen.has(h)) gone.push(h);
+          for (const it of got) items.push(it);
+          for (const h of gone) missing.push(h);
+          done += chunk.length;
+          if (onChunk) {
+            try {
+              onChunk({ items: got, missing: gone, done, total: wanted.length });
+            } catch {
+              /* a failing observer must not break the download */
+            }
+          }
+        } catch (e) {
+          if (failure === null) failure = e;
+          return;
         }
       }
-      // anything the server silently omitted counts as missing
-      for (const h of chunk) if (!seen.has(h)) missing.push(h);
-    }
+    };
+    await Promise.all(Array.from({ length: Math.min(parallel, chunks.length) }, worker));
+    if (failure !== null) throw failure;
+    if (onChunk && yieldFn && chunks.length) await yieldFn(); // what the last chunk set off (sync event, loaded, the final draw) runs after this task
     return { items, missing };
   }
 
@@ -301,9 +370,9 @@ export function createClient(transport, { multigetChunk = 100 } = {}) {
       return itemsOf(await multistatus(RQ.calendarQuery({ comp, start, end }), h), h, PROP.calendarData);
     },
 
-    /** calendar-multiget: {items: [{href, etag, text}], missing: [href]}. */
-    calendarMultiget(href, hrefs) {
-      return multiget(href, hrefs, (c) => RQ.calendarMultiget(c), PROP.calendarData);
+    /** calendar-multiget: {items: [{href, etag, text}], missing: [href]}. `opts.onChunk` sees every completed chunk. */
+    calendarMultiget(href, hrefs, opts) {
+      return multiget(href, hrefs, (c) => RQ.calendarMultiget(c), PROP.calendarData, opts);
     },
 
     /** addressbook-query: [{href, etag, text}] (text is LF). */
@@ -313,8 +382,8 @@ export function createClient(transport, { multigetChunk = 100 } = {}) {
     },
 
     /** addressbook-multiget: {items, missing}. */
-    addressbookMultiget(href, hrefs) {
-      return multiget(href, hrefs, (c) => RQ.addressbookMultiget(c), PROP.addressData);
+    addressbookMultiget(href, hrefs, opts) {
+      return multiget(href, hrefs, (c) => RQ.addressbookMultiget(c), PROP.addressData, opts);
     },
 
     /**

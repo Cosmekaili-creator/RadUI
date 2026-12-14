@@ -10,6 +10,20 @@ import { getText } from "../model/contentlines.js";
 import { foldTokens, matchesTokens, foldText } from "../widgets/fold.js";
 
 export const SEARCH_LIMIT = 200;
+/** A query shorter than this is not searched: one letter matches (and so parses) nearly every event of a cold calendar. */
+export const MIN_SEARCH_CHARS = 2;
+
+/**
+ * 'none' (nothing typed), 'short' (typed, but too little to search: fewer than MIN_SEARCH_CHARS characters once trimmed, or
+ * only one-character words) or 'ready'. Characters are counted as code points, after folding.
+ */
+export function searchQueryState(query) {
+  const q = String(query || "").trim();
+  if (!q) return "none";
+  const tokens = foldTokens(q);
+  if ([...q].length < MIN_SEARCH_CHARS || !tokens.some((tk) => [...tk].length >= MIN_SEARCH_CHARS)) return "short";
+  return "ready";
+}
 const cache = new WeakMap();
 
 /** Text fields of an occurrence: a virtual one (birthday) has a title; a real one reads its VEVENT. */

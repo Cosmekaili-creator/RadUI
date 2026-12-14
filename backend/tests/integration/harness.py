@@ -395,6 +395,27 @@ class Stack:
         return self.dav("MKCALENDAR", "/%s/%s/" % (owner, name), login,
                         support.MKCALENDAR, support.XML_HDR)
 
+    def mkcalendar_over_grants(self, login, owner, name, admin="alice"):
+        """MKCALENDAR at a path that still has grants in the model (a
+        collection deleted over DAV, or grants imported before the
+        collection): the plugin refuses that, so the grants are revoked
+        first, exactly as the UI does, and restored afterwards."""
+        r = self.api("GET", "/grants?owner=" + owner, admin)
+        assert r.status == 200, r.json
+        old = [g for g in r.json if g["collection"] == name]
+        for g in old:
+            self.api("PUT", "/grants", admin, {
+                "owner": owner, "collection": name,
+                "grantee": g["grantee"], "level": "none"})
+        res = self.mkcalendar(login, owner, name)
+        if res.status == 201:
+            for g in old:
+                r = self.api("PUT", "/grants", admin, {
+                    "owner": owner, "collection": name,
+                    "grantee": g["grantee"], "level": g["level"]})
+                assert r.status == 200, r.json
+        return res
+
     def put_event(self, login, owner, coll, uid, summary="s"):
         return self.dav("PUT", "/%s/%s/%s.ics" % (owner, coll, uid), login,
                         support.ics_event(uid, summary), support.ICS_HDR)

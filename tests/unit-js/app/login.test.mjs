@@ -7,11 +7,11 @@ import { renderLogin } from '../../../src/js/login.js';
 import { createAuthStore } from '../../../src/js/auth.js';
 import { createApi } from '../../../src/js/api.js';
 import { createI18n } from '../_i18n-all.mjs';
-import { fakeDocument, FakeElement, fakeStorage, makeFetch, json, find } from './_helpers.mjs';
+import { fakeDocument, FakeElement, fakeStorage, makeFetch, json, find, findAll } from './_helpers.mjs';
 
 setDocument(fakeDocument());
 
-function setup({ handler, params = {}, davPrincipal } = {}) {
+function setup({ handler, params = {}, davPrincipal, extraApp = {}, lang = 'en' } = {}) {
   const i18n = createI18n({ lang: 'en' });
   const session = fakeStorage();
   const local = fakeStorage();
@@ -29,9 +29,10 @@ function setup({ handler, params = {}, davPrincipal } = {}) {
     readiness,
     candidate: (header) => ({ api: createApi({ apiBase: '/api/', getAuth: () => header, fetchImpl }), dav: { principal: davPrincipal || (async () => '/alice/') } }),
     navigate: (hash, opts) => navigations.push([hash, opts]),
+    ...extraApp,
   };
   const root = new FakeElement('main');
-  const ctl = renderLogin({ root, t: i18n.t, params, host: 'host.example.org', app });
+  const ctl = renderLogin({ root, t: i18n.t, params, host: 'host.example.org', lang, app });
   const el = (id) => find(root, id);
   const submit = async (user, pass, stay = false) => {
     el('login-username').value = user;
@@ -166,4 +167,97 @@ test('a new attempt clears the invalid state and restores the field description'
   await s.submit('alice', '');
   assert.equal(s.el('login-password').getAttribute('aria-describedby'), 'login-password-input-error');
   assert.equal(s.el('login-error').textContent, '');
+});
+
+// ---------------------------------------------------------------- language and theme under the card
+
+/** Pick a radio the way the browser reports it: `change` bubbling from the radio to its fieldset. */
+function pickRadio(fieldset, value) {
+  const input = allInputs(fieldset).find((r) => r.value === value);
+  assert.ok(input, `radio ${value}`);
+  for (const r of allInputs(fieldset)) r.checked = r === input;
+  const ev = new Event('change');
+  Object.defineProperty(ev, 'target', { value: input });
+  fieldset.dispatchEvent(ev);
+}
+function allInputs(root, out = []) {
+  if (root.nodeType !== 1) return out;
+  if (root.tagName === 'INPUT') out.push(root);
+  for (const c of root.children) allInputs(c, out);
+  return out;
+}
+
+test('login: brand mark, help line, and the language and theme segments under the card', () => {
+  const calls = [];
+  const s = setup({ extraApp: { setLanguage: (c) => calls.push(['lang', c]), setTheme: (v) => calls.push(['theme', v]), theme: () => 'dark' } });
+  assert.ok(s.el('login-help'), 'the forgotten-password hint');
+  assert.match(s.el('login-help').textContent, /administrator/);
+  const lang = s.el('login-lang');
+  const theme = s.el('login-theme');
+  assert.equal(lang.tagName, 'FIELDSET');
+  assert.equal(lang.getAttribute('data-value'), 'en');
+  assert.equal(theme.getAttribute('data-value'), 'dark');
+  assert.deepEqual(allInputs(lang).map((r) => r.value), ['en', 'fr']);
+  assert.deepEqual(allInputs(theme).map((r) => r.value), ['auto', 'light', 'dark']);
+  assert.deepEqual(allInputs(lang).map((r) => r.getAttribute('data-testid')), ['login-lang-en', 'login-lang-fr']);
+  assert.equal(allInputs(theme).find((r) => r.value === 'dark').checked, true);
+  pickRadio(lang, 'fr');
+  pickRadio(theme, 'light');
+  assert.deepEqual(calls, [['lang', 'fr'], ['theme', 'light']]);
+});
+
+test('login: the segments follow the language the screen is shown in', () => {
+  const s = setup({ lang: 'fr', extraApp: { setLanguage: () => {}, setTheme: () => {}, theme: () => 'auto' } });
+  assert.equal(s.el('login-lang').getAttribute('data-value'), 'fr');
+  assert.equal(findAll(s.root, 'login-lang-fr').length, 1);
+});
+
+test('login: no segments when the shell offers no language or theme switch (screen used on its own)', () => {
+  const s = setup();
+  assert.equal(s.el('login-lang'), null);
+  assert.equal(s.el('login-theme'), null);
+});
+
+test('login: the segments are disabled while a sign-in is in flight (a language switch would redraw the form)', async () => {
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const s = setup({ extraApp: { setLanguage: () => {}, setTheme: () => {}, theme: () => 'auto' }, handler: async () => { await gate; return json(200, { login: 'alice', displayName: 'Alice', type: 'person', admin: false, ownSpace: true, generation: 1 }); } });
+  s.el('login-username').value = 'alice';
+  s.el('login-password').value = 'secret';
+  s.el('login-form').dispatchEvent(new Event('submit', { cancelable: true }));
+  await new Promise((r) => setTimeout(r, 5));
+  assert.ok(allInputs(s.el('login-lang')).every((r) => r.disabled === true), 'disabled during the request');
+  release();
+  await new Promise((r) => setTimeout(r, 20));
+  assert.ok(allInputs(s.el('login-lang')).every((r) => r.disabled === false), 're-enabled afterwards');
+});
+
+test('login: the theme segment follows a theme change made elsewhere, and stops listening when the screen is disposed', () => {
+  const listeners = new Set();
+  const s = setup({ extraApp: { setLanguage: () => {}, setTheme: () => {}, theme: () => 'auto', onThemeChange: (fn) => (listeners.add(fn), () => listeners.delete(fn)) } });
+  assert.equal(listeners.size, 1);
+  for (const fn of listeners) fn('dark'); // the old top-bar select
+  assert.equal(s.el('login-theme').getAttribute('data-value'), 'dark');
+  assert.equal(allInputs(s.el('login-theme')).find((r) => r.value === 'dark').checked, true);
+  assert.equal(allInputs(s.el('login-theme')).find((r) => r.value === 'auto').checked, false);
+  s.ctl.dispose();
+  assert.equal(listeners.size, 0);
+});
+
+test('login: a language switch keeps the keyboard focus on the language segment (the snapshot remembers it)', () => {
+  const app = { feedback: createFeedback(), readiness: createReadiness(() => {}), setLanguage: () => {}, setTheme: () => {}, theme: () => 'auto' };
+  const first = new FakeElement('main');
+  const ctl = renderLogin({ root: first, t: createI18n({ lang: 'en' }).t, params: {}, host: 'h', lang: 'en', app });
+  assert.equal(ctl.snapshot().focus, null, 'the text field has the focus');
+  allInputs(find(first, 'login-lang')).find((r) => r.value === 'en').focus();
+  const snap = ctl.snapshot();
+  assert.equal(snap.focus, 'lang');
+  const second = new FakeElement('main');
+  renderLogin({ root: second, t: createI18n({ lang: 'fr' }).t, params: {}, host: 'h', lang: 'fr', app, restore: snap });
+  const checked = allInputs(find(second, 'login-lang')).find((r) => r.checked);
+  assert.equal(checked.value, 'fr');
+  assert.equal(FakeElement.focused, checked, 'the checked radio of the redrawn segment has the focus');
+  // the theme segment too
+  allInputs(find(first, 'login-theme')).find((r) => r.value === 'auto').focus();
+  assert.equal(ctl.snapshot().focus, 'theme');
 });

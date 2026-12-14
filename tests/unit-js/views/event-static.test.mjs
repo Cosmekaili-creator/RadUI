@@ -111,7 +111,7 @@ test('wiring: the screen registry, the settings section, the stylesheet link and
   const scope = await import('../../../src/js/views/calendar/scopedialog.js');
   assert.equal(typeof scope.askScope, 'function');
   assert.equal(typeof scope.askRuleExceptions, 'function');
-  assert.match(read('js/views/settings/screen.js'), /calendarSection, deviceSection/);
+  assert.match(read('js/views/settings/screen.js'), /calendarSection, sessionSection/);
   assert.match(read('index.html'), /href="css\/event\.css"/);
   const manifest = JSON.parse(read('manifest.webmanifest'));
   assert.ok(manifest.shortcuts.some((s) => s.url === './#/events/new'));
@@ -120,14 +120,23 @@ test('wiring: the screen registry, the settings section, the stylesheet link and
 test('settings stays light: nothing in the settings calendar section imports the time model statically', () => {
   const c = strip(read('js/views/settings/calendar.js'));
   const staticImports = [...c.matchAll(/^import .* from '([^']+)'/gm)].map((x) => x[1]);
-  assert.deepEqual(staticImports, ['../../ui.js', '../../widgets/fieldkit.js']);
+  assert.deepEqual(staticImports, ['../../ui.js', '../../widgets/card.js', '../../widgets/fieldkit.js', '../../widgets/seg.js']);
   assert.match(c, /import\('\.\.\/calendar\/tzpicker\.js'\)/);
 });
 
-test('event.css: design tokens only, no remote CSS, mobile first with a desktop breakpoint', () => {
+test('event.css: design tokens only, no remote CSS, a phone layout under 900 px (one column, full-width footer buttons)', () => {
   const css = read('css/event.css').replace(/\/\*[\s\S]*?\*\//g, '');
   assert.equal(/#[0-9a-f]{3,8}\b/i.test(css), false, 'hex colour');
   assert.equal(/@import|url\(/i.test(css), false);
-  assert.match(css, /@media \(min-width: 640px\)/);
+  assert.match(css, /@media \(max-width: 899px\)/);
+  assert.match(css, /\.eform \{[^}]*max-width: 640px[^}]*margin-inline: auto/, 'a centred card of at most 640 px');
   for (const decl of css.matchAll(/(?:^|[;{\s])(?:color|background|border-color)\s*:\s*([^;}]+)/g)) assert.match(decl[1], /var\(--|transparent|inherit|none/, decl[0]);
+});
+
+test('R5 m4: on a phone the "to" between the two times stays visible (a three-column row), hidden only for an all-day event', () => {
+  const css = readFileSync(join(SRC, 'css/event.css'), 'utf8');
+  const phone = css.slice(css.indexOf('@media (max-width: 899px)'));
+  assert.doesNotMatch(phone.slice(0, phone.indexOf("/* ---------- recurrence builder")), /^ *\.eform__when-row \.eform__to \{ display: none; \}/m);
+  assert.match(phone, /\.eform__when-row \{ grid-template-columns: minmax\(0, 1fr\) auto minmax\(0, 1fr\); \}/);
+  assert.match(phone, /data-allday="true"\] \.eform__when-row \.eform__to \{ display: none; \}/);
 });

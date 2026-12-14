@@ -7,6 +7,7 @@ export default Object.freeze({
   'dialog.cancel': 'Annuler',
   'dialog.confirm': 'Confirmer',
   'dialog.ok': 'OK',
+  'dialog.close': 'Fermer',
   'dialog.typed.label': 'Saisissez le nom pour confirmer',
   'dialog.typed.hint': 'Saisissez exactement {expected} pour confirmer.',
   'dialog.typed.match': 'Le nom correspond. Vous pouvez confirmer.',

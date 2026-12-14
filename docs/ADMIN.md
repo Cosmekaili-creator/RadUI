@@ -99,7 +99,10 @@ nginx rate limiting and the fail2ban jail matter. `max_connections` is in the Ra
 * **Create an account for a bot or a person:** `POST accounts` with `generate: true`; the password
   is in the response once. Give it the grants it needs, nothing more.
 * **A credential may be stolen:** disable the account (`PATCH accounts/<login>` with
-  `disabled: true`) or reset its password; both act on the next request. Then look at the audit
+  `disabled: true`) or reset its password. A disabled account is refused by the API and loses every
+  collection rule on the next request; Radicale's login cache (120 s recommended) may still authenticate
+  the login for up to that time, but only for the root listing. A reset password: the new one works at
+  once, the old one may keep authenticating for up to the cache time. Then look at the audit
   log and at what the account could reach (`GET effective/<login>`).
 * **See who can reach what:** `GET effective/<login>` (admin) and `GET grants`.
 * **Go back:** every change creates a numbered generation; `POST generations/<n>/restore` or
@@ -111,6 +114,9 @@ nginx rate limiting and the fail2ban jail matter. `max_connections` is in the Ra
   be dropped because they are tombstoned, the grants added and removed and the flags changed. A
   real restore needs the typed confirmation `restore-<n>`. The last three generations and the
   import baseline are kept.
+  A restore changes the server only. Browsers that use "Stay signed in" keep a local copy of their data that the
+  next sync corrects (ETags and sync tokens); if a user ever sees data that does not match the server, Settings has
+  "Clear data stored on this device", and signing out removes the copy too.
 * **Health and activity:** `GET health` (loopback only through nginx): `ok`, the model's
   `generation`, `active` (Radicale confirmed that generation), `modelOk`. The backend writes one
   JSON audit line per event to its journal (`journalctl -u radui-admin`): account and grant

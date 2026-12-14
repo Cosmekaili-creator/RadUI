@@ -141,6 +141,7 @@ export function openImportDialog({ ctx, collectionHref = null, kind: openKind = 
 
     const ctrl = openDialog({
       testid: 'dialog-import',
+      noX: true, // the footer's Cancel/Close button has the same name
       title: tk('import.title'),
       description: tk('import.text'),
       body,

@@ -64,8 +64,12 @@ function lost(state, type) {
  * }>}
  * Network and server errors reject and leave the caller's state untouched;
  * a 401 rejects as well (the session is invalid).
+ *
+ * `onItems(items, missing, {received, total})`, when given, is called for every completed multiget chunk, before the
+ * step returns, so a store can show the items while the rest is still coming. The returned `upserted` and `removed`
+ * still hold everything; the token and ctag are committed only in the returned state.
  */
-export async function syncStep(client, state) {
+export async function syncStep(client, state, { onItems } = {}) {
   if (state.status !== 'ok') {
     return { state, upserted: [], removed: [], via: 'none', signals: { refetchAccess: false, inaccessible: state.status === 'inaccessible', missing: state.status === 'missing', tokenReset: false, fellBack: false } };
   }
@@ -160,7 +164,8 @@ export async function syncStep(client, state) {
   if (listing.changedHrefs.length) {
     let got;
     try {
-      got = await multiget(state.href, listing.changedHrefs);
+      const opts = onItems ? { onChunk: (c) => onItems(c.items, c.missing, { received: c.done, total: c.total }) } : undefined;
+      got = await multiget(state.href, listing.changedHrefs, opts);
     } catch (e) {
       const c = classify(e);
       if (c.type === 'inaccessible' || c.type === 'missing') return lost({ ...state, token: null }, c.type);

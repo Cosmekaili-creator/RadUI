@@ -18,6 +18,18 @@ max_connections = @@RADICALE_MAX_CONNECTIONS@@
 type = htpasswd
 htpasswd_filename = @@MANAGED_DIR@@/users
 htpasswd_encryption = bcrypt
+; Login cache. Without it every DAV request (and every API call, which the backend forwards to
+; Radicale) pays a bcrypt check of about 250 ms at cost 12; with it a successful login is
+; remembered for 120 s, which loads a 2,000-item calendar about 5 times faster (measured).
+; Trade-off: for up to 120 s after its last full check, a changed (old) password still
+; authenticates, and a disabled account may still authenticate (it reaches no collection: the
+; rights plugin drops its rules at once and the backend refuses it). The new password works
+; at once. See SECURITY.md, "Known trade-offs".
+; Failed logins are NOT cached (0): every wrong password must reach Radicale and its
+; "failed login" log line, which the fail2ban filter reads; a cached failure would hide repeats.
+cache_logins = True
+cache_successful_logins_expiry = 120
+cache_failed_logins_max_count = 0
 
 [rights]
 ; The plugin (backend/plugin/radui_rights.py) reloads the generated rights file when it changes,

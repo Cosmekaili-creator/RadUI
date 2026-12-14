@@ -287,3 +287,42 @@ test('delete after an outside edit is refused with the "changed elsewhere" choic
   assert.equal(s.conflicts.at(-1).status, 'changed-elsewhere');
   s.ctl.dispose();
 });
+
+test('the list beside the form changes its search while the form is open: Cancel and the exit of Save follow it (new task)', async () => {
+  const s = await mountForm();
+  assert.equal(f(s, 'task-cancel').getAttribute('href'), '#/tasks');
+  s.ctl.update(s.ctx({ list: CAL_A, q: 'milk' }, { name: 'task-new' }));
+  assert.equal(f(s, 'task-cancel').getAttribute('href'), '#/tasks?q=milk', 'the Cancel link follows the search');
+  fill(s, 'field-summary', 'Buy milk');
+  await submit(s);
+  assert.equal(s.navs.at(-1).hash, '#/tasks?q=milk', 'Save returns to the list as it is now');
+  s.ctl.dispose();
+});
+
+test('the list beside the form changes filter and sort while the form is open (edit): the back links follow, the input is kept', async () => {
+  const s = await mountForm({}, 'task-edit', editParams('over@example.org'));
+  assert.equal(f(s, 'task-cancel').getAttribute('href').includes('filter='), false);
+  s.ctl.update(s.ctx({ ...editParams('over@example.org'), filter: 'overdue', sort: 'priority', q: 'pay' }, { name: 'task-edit' }));
+  const href = f(s, 'task-cancel').getAttribute('href');
+  assert.match(href, /filter=overdue/);
+  assert.match(href, /sort=priority/);
+  assert.match(href, /q=pay/);
+  assert.match(href, /^#\/tasks\/over/);
+  fill(s, 'field-summary', 'Typed while searching');
+  s.ctl.update(s.ctx({ ...editParams('over@example.org'), q: '' }, { name: 'task-edit' }));
+  assert.equal(f(s, 'field-summary').value, 'Typed while searching', 'what was typed stays');
+  assert.equal(f(s, 'task-cancel').getAttribute('href').includes('q='), false, 'the search was cleared');
+  s.ctl.update(s.ctx({ ...editParams('over@example.org'), q: 'again' }, { name: 'task-edit' }));
+  await submit(s);
+  assert.match(s.navs.at(-1).hash, /^#\/tasks\/over.*q=again/);
+  s.ctl.dispose();
+});
+
+test('a state box of the form (list not found) keeps its way back current too', async () => {
+  const s = await mountForm({}, 'task-new', { list: '/nowhere/' });
+  const back = f(s, 'btn-back-tasks');
+  assert.equal(back.getAttribute('href'), '#/tasks');
+  s.ctl.update(s.ctx({ list: '/nowhere/', filter: 'done' }, { name: 'task-new' }));
+  assert.equal(back.getAttribute('href'), '#/tasks?filter=done');
+  s.ctl.dispose();
+});

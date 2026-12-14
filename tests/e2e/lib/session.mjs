@@ -2,7 +2,7 @@
 // Helpers for the "the session ends while a dialog is open" scenarios (review M1): a throwaway account whose password
 // the admin resets behind the page's back (the next request is a 401), and a second tab that signs out (the first
 // tab hears about it through the storage event).
-import { api, check, dav, login, openPage, ready, shot, sleep, spec, tid, UI, uniq, assertClean } from './common.mjs';
+import { api, check, dav, login, openPage, ready, shot, signOut, sleep, spec, tid, UI, uniq, assertClean } from './common.mjs';
 
 /** A person account of its own (so that revoking it disturbs nobody else). Known to spec.users, so the log check covers its password. */
 export async function throwawayAccount(prefix = 'eve') {
@@ -58,12 +58,14 @@ export async function sessionEndCase(browser, { way, prepare, open, trigger, dia
     const log = dataRequests(page);
     if (way === 'password') {
       await revokePassword(user);
+      // Radicale caches successful logins (cache_logins, 2 s in the e2e instance): wait until the old password is refused
+      await sleep((spec.authCacheS + 1) * 1000);
       await trigger(page, data);
     } else {
       const other = await ctx.newPage();
       await other.goto(UI);
       await ready(other);
-      await tid(other, 'btn-sign-out').click();
+      await signOut(other);
       await other.getByTestId('login-form').waitFor();
     }
     await page.getByTestId('login-form').waitFor({ timeout: 20000 });

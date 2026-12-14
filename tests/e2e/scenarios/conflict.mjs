@@ -5,7 +5,7 @@
 // ("changed elsewhere"). Each scenario makes its own address book through DAV.
 import {
   DICT, assertClean, check, cryptoUuid, davGet, davPut, en, fr, go, lineDiff, linesOf, listItems, makeBook, openPage, pageChecks, ready, shot,
-  signIn, sleep, tid, uniq, unfold, vcard, davDelete,
+  signIn, sleep, tid, uniq, unfold, vcard, davDelete, act,
 } from '../lib/common.mjs';
 import { sessionEndCase } from '../lib/session.mjs';
 import { cardByUid, detailHash, editHash, enc, saveContact } from '../lib/ui.mjs';
@@ -284,7 +284,7 @@ scenarios['delete-refused'] = async (browser) => {
       await go(page, detailHash(f.href, f.uid));
       await page.getByTestId('contact-detail').waitFor();
       await outside(f, setLine('+1 555 0201', '+1 555 0211'));
-      await tid(page, 'btn-delete-contact').click();
+      await act(page, 'btn-delete-contact');
       await tid(page, 'dialog-confirm-delete').click();
       await tid(page, 'dialog-changed-elsewhere').waitFor({ timeout: 20000 });
       check((await davGet('alice', f.file)).status === 200, `${choice}: the delete was refused (the card is still on the server)`);

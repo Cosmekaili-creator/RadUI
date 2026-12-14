@@ -68,6 +68,34 @@ Behaviour:
   the ``check-radicale`` procedure.
 * One WARNING at startup says the plugin is active; one WARNING is logged when
   the installed Radicale is outside the tested range (``TESTED_SERIES``).
+* Collection-move guard (see ``install_collection_move_guard``): Radicale 3.9.3
+  and later implement ``MOVE`` of a calendar or address book. Collection paths
+  are fixed in RadUI (grants are keyed owner/collection), so a rename would
+  orphan the grants and could later re-attach them to other content. The plugin
+  therefore replaces ``ApplicationPartMove._move_collection`` with a function
+  answering 405, what Radicale 3.9.2 answered. It is reached only after
+  Radicale's ``w`` checks on source and destination (403 otherwise) and keeps
+  the ``D``-letter check of the source, so a caller who could not move the
+  collection anyway (for example a read-write grantee) still gets 403. If Radicale can move collections but the
+  hook is not found (internals changed) the plugin refuses to start. On a
+  Radicale without collection move nothing is patched (state ``not-needed``).
+* Orphan-grant guard (see ``install_create_guard``): a collection that is
+  deleted over DAV leaves its grants in the model, and their ``w`` letter
+  would let a former grantee create a collection at that path (Radicale cannot
+  tell "write" from "create") or let a new collection of the same name inherit
+  the old grants. ``MKCALENDAR``, ``MKCOL`` and ``PUT`` (a whole-collection
+  PUT creates a collection too; grant patterns are exact ``owner/collection``
+  paths, so PUTs of items never match) are therefore answered 403 while any
+  grant rule of the active rights file matches the path; revoking the grants
+  (UI, API, CLI) lifts the refusal. The guard speaks only to callers that
+  Radicale would let create there (``w`` or ``W`` on the path): everybody
+  else gets Radicale's standard answer, so the guard cannot be used to probe
+  for grants. Grants to a disabled or administrator grantee are written as
+  grant sections with empty permissions (the guard sees them, nobody gains
+  access).
+* Radicale's ``[sharing]`` feature is not supported: the guards check paths
+  before any sharing mapping. One WARNING is logged at startup when
+  ``[sharing] type`` is not ``none``.
 
 Radicale internals this module depends on (re-check on every upgrade; see the
 README, section "Upgrade procedure"):
@@ -81,6 +109,15 @@ README, section "Upgrade procedure"):
   and the pattern semantics of its ``authorization`` method.
 * ``Configuration.copy()`` and ``Configuration.update({"rights": {"file":
   path}}, source)``: used to point a private matcher at a different file.
+* ``radicale.app.move.ApplicationPartMove._move_collection`` (patched) and
+  ``radicale.storage.BaseStorage.move_collection`` (its presence tells that
+  Radicale can move collections), ``radicale.httputils.METHOD_NOT_ALLOWED``.
+* ``radicale.app.mkcalendar.ApplicationPartMkcalendar.do_MKCALENDAR``,
+  ``radicale.app.mkcol.ApplicationPartMkcol.do_MKCOL`` and
+  ``radicale.app.put.ApplicationPartPut.do_PUT`` (wrapped; their first
+  parameters must be ``self, environ, base_prefix, path, user, user_groups``)
+  and
+  ``radicale.pathutils.sanitize_path`` and ``strip_path``.
 * ``radicale.log.logger``: Radicale's logger.
 * ``radicale.VERSION``: the installed version string.
 * ``radicale.utils.load_plugin`` (loads this module by its ``type`` name and
@@ -91,16 +128,19 @@ This module never imports anything from the RadUI admin backend.
 
 import configparser
 import errno
+import functools
 import hashlib
+import inspect
 import os
 import re
 import tempfile
 import threading
 import time
+from http import client as http_client
 from typing import Any, Dict, List, NamedTuple, Optional, Tuple
 
 import radicale
-from radicale import rights
+from radicale import httputils, pathutils, rights
 from radicale.log import logger
 from radicale.rights import from_file
 
@@ -135,6 +175,19 @@ _FORBIDDEN_VALUE_CHARS = "{}%"
 
 _version_warned = False
 _version_lock = threading.Lock()
+_sharing_warned = False
+
+# Values returned by ``install_collection_move_guard``.
+GUARD_INSTALLED = "installed"      # patched by this call
+GUARD_ACTIVE = "active"            # already patched earlier in this process
+GUARD_NOT_NEEDED = "not-needed"    # this Radicale cannot move collections
+_GUARD_MARK = "_radui_collection_move_guard"
+_CREATE_MARK = "_radui_create_guard"
+#: section names the generator gives to grant rules (``s0007-grant-<login>``)
+GRANT_SECTION_RE = re.compile(r"s[0-9]{4,}-grant-")
+_CREATE_PARAMS = ("self", "environ", "base_prefix", "path", "user",
+                  "user_groups")
+_UNSET: Any = object()
 
 
 # -- errors and state --------------------------------------------------------
@@ -423,6 +476,31 @@ def _check_radicale_version(version: Optional[str] = None) -> bool:
     return in_range
 
 
+def _check_sharing(configuration: Any) -> bool:
+    """Warn (once) if Radicale's ``[sharing]`` feature is enabled.
+
+    Returns True if it is. RadUI does not support Radicale's sharing: the
+    request guards check the request path before any sharing mapping, so a
+    shared collection could be reached under a path they do not cover.
+    """
+    global _sharing_warned
+    try:
+        kind = str(configuration.get("sharing", "type") or "none")
+    except Exception:  # noqa: BLE001 - option absent on this Radicale
+        return False
+    if kind == "none":
+        return False
+    with _version_lock:
+        if not _sharing_warned:
+            _sharing_warned = True
+            logger.warning(
+                "%s[sharing] type = %s is NOT supported with RadUI: the "
+                "request guards check paths before any sharing mapping, so "
+                "they cannot protect shared collections. Set [sharing] "
+                "type = none.", LOG_PREFIX, kind)
+    return True
+
+
 def _describe(state: _State) -> str:
     return "generation=%s source=%s" % (
         state.generation if state.generation is not None else "unknown",
@@ -565,10 +643,183 @@ def _get_shared(configuration: Any, path: str) -> _Shared:
 
 def _reset_for_tests() -> None:
     """Forget all shared state and the version warning (tests only)."""
-    global _version_warned
+    global _version_warned, _sharing_warned
     with _registry_lock:
         _shared_by_path.clear()
     _version_warned = False
+    _sharing_warned = False
+
+
+# -- collection-move guard -----------------------------------------------------
+
+def _refuse_collection_move(self: Any, collection: Any, path: str,
+                            to_path: str, access: Any = None,
+                            shared: Any = True, *args: Any,
+                            **kwargs: Any) -> Any:
+    """Replacement for ``ApplicationPartMove._move_collection``.
+
+    Mirrors the order of Radicale's own checks that decide *who* is told what
+    (principals and folders: 405; shared access, or a caller without the
+    ``D`` letter on the source, which Radicale demands because the source
+    path disappears: 403) and then refuses the move itself with 405 for
+    everybody else. Any doubt (unexpected arguments, an exception) answers
+    403.
+    """
+    try:
+        if not getattr(collection, "tag", None):
+            return httputils.METHOD_NOT_ALLOWED
+        if shared or access is None or not access.check("D", collection):
+            return httputils.NOT_ALLOWED
+    except Exception:  # noqa: BLE001 - fail closed
+        logger.exception("%scollection MOVE check failed, refusing",
+                         LOG_PREFIX)
+        return httputils.NOT_ALLOWED
+    logger.warning("%scollection MOVE refused: %r -> %r (collection paths "
+                   "are fixed)", LOG_PREFIX, path, to_path)
+    return httputils.METHOD_NOT_ALLOWED
+
+
+setattr(_refuse_collection_move, _GUARD_MARK, True)
+
+
+def install_collection_move_guard(move_cls: Any = _UNSET,
+                                  storage_cls: Any = _UNSET) -> str:
+    """Make ``MOVE`` of a collection answer 405; idempotent.
+
+    Returns ``GUARD_INSTALLED``, ``GUARD_ACTIVE`` or ``GUARD_NOT_NEEDED``;
+    raises ``RuntimeError`` (fail closed) if Radicale can move collections but
+    the hook to replace is missing. The arguments are a seam for tests; the
+    defaults are the real Radicale classes.
+    """
+    if move_cls is _UNSET:
+        try:
+            from radicale.app.move import ApplicationPartMove as move_cls
+        except ImportError:
+            move_cls = None
+    if storage_cls is _UNSET:
+        from radicale.storage import BaseStorage as storage_cls
+    hook = getattr(move_cls, "_move_collection", None)
+    if hook is not None:
+        if getattr(hook, _GUARD_MARK, False):
+            return GUARD_ACTIVE
+        move_cls._move_collection = _refuse_collection_move
+        logger.warning("%scollection-move guard active: MOVE of a collection "
+                       "answers 405 (Radicale %s)", LOG_PREFIX,
+                       _radicale_version())
+        return GUARD_INSTALLED
+    if hasattr(storage_cls, "move_collection"):
+        raise RuntimeError(
+            "%sRadicale %s can move collections but "
+            "ApplicationPartMove._move_collection was not found, so the "
+            "collection-move guard cannot be installed (Radicale internals "
+            "changed). Refusing to start. Run %s." % (
+                LOG_PREFIX, _radicale_version(), CHECK_PROCEDURE))
+    logger.warning("%sRadicale %s cannot move collections: collection-move "
+                   "guard not needed", LOG_PREFIX, _radicale_version())
+    return GUARD_NOT_NEEDED
+
+
+# -- orphan-grant guard (collection creation) ------------------------------------
+
+_GRANT_REFUSAL: Any = (
+    http_client.FORBIDDEN, (("Content-Type", "text/plain"),),
+    "Access to the requested resource forbidden: grants exist for this "
+    "collection path. Revoke them first.", None)
+
+
+def _wrap_create(original: Any, name: str) -> Any:
+    """Return ``original`` wrapped so that it is refused (403) while a grant
+    rule covers the target path. Fail closed on any error.
+
+    The guard only speaks to callers that Radicale itself would let create or
+    overwrite a collection there (``w`` or ``W`` on the path): everybody else
+    reaches the original handler and gets its standard answer, so the guard
+    can neither be used to probe for grants nor log a line for such a caller.
+    """
+
+    @functools.wraps(original)
+    def guarded(self: Any, environ: Any, base_prefix: str, path: str,
+                user: str, user_groups: Any, *args: Any,
+                **kwargs: Any) -> Any:
+        try:
+            permissions = self._rights.authorization(user, user_groups, path)
+            if not (set(permissions) & set("Ww")):
+                return original(self, environ, base_prefix, path, user,
+                                user_groups, *args, **kwargs)
+            covered = self._rights.path_has_grant_rule(path)
+        except Exception:  # noqa: BLE001 - fail closed
+            logger.exception("%s%s grant check failed, refusing", LOG_PREFIX,
+                             name)
+            return httputils.NOT_ALLOWED
+        if covered:
+            logger.warning("%s%s refused on %r: a grant rule still covers "
+                           "this path (grants of a deleted collection?)",
+                           LOG_PREFIX, name, path)
+            return _GRANT_REFUSAL
+        return original(self, environ, base_prefix, path, user, user_groups,
+                        *args, **kwargs)
+
+    setattr(guarded, _CREATE_MARK, True)
+    return guarded
+
+
+def install_create_guard(targets: Any = _UNSET) -> str:
+    """Wrap ``do_MKCALENDAR``, ``do_MKCOL`` and ``do_PUT``; idempotent.
+
+    ``do_PUT`` is wrapped because a whole-collection PUT (needs ``O``: owners
+    and administrators have it) creates a collection too. Grant patterns are
+    exact ``owner/collection`` paths, so PUTs of items never match.
+
+    ``targets`` is a seam for tests: a list of ``(class, method name)``.
+    Returns ``GUARD_INSTALLED`` or ``GUARD_ACTIVE``; raises ``RuntimeError``
+    (fail closed) if a method is missing or has an unexpected signature.
+    """
+    if targets is _UNSET:
+        try:
+            from radicale.app.mkcalendar import ApplicationPartMkcalendar
+            from radicale.app.mkcol import ApplicationPartMkcol
+            from radicale.app.put import ApplicationPartPut
+        except ImportError as exc:
+            raise RuntimeError(
+                "%sRadicale %s: the MKCALENDAR/MKCOL/PUT handlers were not found "
+                "(%s); Radicale internals changed. Refusing to start. Run %s."
+                % (LOG_PREFIX, _radicale_version(), exc,
+                   CHECK_PROCEDURE)) from exc
+        targets = [(ApplicationPartMkcalendar, "do_MKCALENDAR"),
+                   (ApplicationPartMkcol, "do_MKCOL"),
+                   (ApplicationPartPut, "do_PUT")]
+    pending = []
+    for cls, name in targets:
+        func = getattr(cls, name, None)
+        if func is not None and getattr(func, _CREATE_MARK, False):
+            continue
+        try:
+            params = tuple(inspect.signature(func).parameters)
+        except (TypeError, ValueError):
+            params = ()
+        if func is None or params[:len(_CREATE_PARAMS)] != _CREATE_PARAMS:
+            raise RuntimeError(
+                "%sRadicale %s: %s is missing or has an unexpected "
+                "signature, so the orphan-grant guard cannot be installed "
+                "(Radicale internals changed). Refusing to start. Run %s."
+                % (LOG_PREFIX, _radicale_version(), name, CHECK_PROCEDURE))
+        pending.append((cls, name, func))
+    for cls, name, func in pending:
+        setattr(cls, name, _wrap_create(func, name))
+    if not pending:
+        return GUARD_ACTIVE
+    logger.warning("%sorphan-grant guard active: MKCALENDAR, MKCOL and "
+                   "PUT of a collection are refused while a grant rule "
+                   "covers the path", LOG_PREFIX)
+    return GUARD_INSTALLED
+
+
+def install_guards() -> str:
+    """Install both guards (idempotent); returns a short status text such as
+    ``move=installed create=installed`` (``check-radicale`` prints it)."""
+    move = install_collection_move_guard()
+    create = install_create_guard()
+    return "move=%s create=%s" % (move, create)
 
 
 # -- Radicale API --------------------------------------------------------------
@@ -578,10 +829,21 @@ class Rights(rights.BaseRights):
 
     def __init__(self, configuration: Any) -> None:
         super().__init__(configuration)
+        install_guards()
         _check_radicale_version()
+        _check_sharing(configuration)
         self._shared = _get_shared(configuration,
                                    configuration.get("rights", "file"))
 
     def authorization(self, *args: Any, **kwargs: Any) -> str:
         state = _current_state(self._shared)
         return state.engine.authorization(*args, **kwargs)
+
+    def path_has_grant_rule(self, path: str) -> bool:
+        """True if a grant rule of the active rights matches ``path``
+        (whatever the grantee; used by the orphan-grant guard)."""
+        sane = pathutils.strip_path(pathutils.sanitize_path(path))
+        rules = _current_state(self._shared).engine._rights_config
+        return any(GRANT_SECTION_RE.match(name) is not None
+                   and re.fullmatch(rule["collection_pattern"], sane)
+                   for name, rule in rules.items())

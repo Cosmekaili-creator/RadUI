@@ -116,6 +116,44 @@ export function radicaleLike(text) {
   return [lines[0], ...body, lines[lines.length - 1]].join('\n') + '\n';
 }
 
+/**
+ * The multiget of the fakes: answers in chunks of `server.chunkSize` (default: everything in one) and reports each chunk
+ * through `opts.onChunk`, like the real client. `server.chunkGate(i)` may return a promise (latency, a deferred
+ * response); `server.chunkFail = {at, error}` throws instead of answering chunk number `at` (0-based). `server.mgConcurrent`
+ * counts the chunks in flight, `server.mgPeak` the highest value seen.
+ */
+export async function serveMultiget(s, href, hrefs, opts = {}) {
+  s._hit('MULTIGET', href);
+  const size = s.chunkSize || Math.max(1, hrefs.length);
+  const items = [];
+  const missing = [];
+  let done = 0;
+  for (let i = 0, n = 0; i < hrefs.length || n === 0; i += size, n++) {
+    const part = hrefs.slice(i, i + size);
+    s.mgConcurrent = (s.mgConcurrent || 0) + 1;
+    s.mgPeak = Math.max(s.mgPeak || 0, s.mgConcurrent);
+    try {
+      if (s.chunkGate) await s.chunkGate(n);
+      if (s.chunkFail && s.chunkFail.at === n) throw s.chunkFail.error;
+    } finally {
+      s.mgConcurrent--;
+    }
+    const got = [];
+    const gone = [];
+    for (const h of part) {
+      const it = s.items.get(h);
+      if (it) got.push({ href: h, etag: it.etag, text: it.text });
+      else gone.push(h);
+    }
+    items.push(...got);
+    missing.push(...gone);
+    done += part.length;
+    if (opts.onChunk) opts.onChunk({ items: got, missing: gone, done, total: hrefs.length });
+    if (!hrefs.length) break;
+  }
+  return { items, missing };
+}
+
 export class FakeServer {
   constructor({ collection = COLL, kind = 'addressbook', transform = null } = {}) {
     this.collection = collection;
@@ -238,16 +276,8 @@ export class FakeServer {
         const removed = token ? s.tombstones.filter((t) => t.v > from).map((t) => t.href) : [];
         return { token: `tok:${s.v}`, changed, removed };
       },
-      async addressbookMultiget(href, hrefs) {
-        s._hit('MULTIGET', href);
-        const items = [];
-        const missing = [];
-        for (const h of hrefs) {
-          const it = s.items.get(h);
-          if (it) items.push({ href: h, etag: it.etag, text: it.text });
-          else missing.push(h);
-        }
-        return { items, missing };
+      async addressbookMultiget(href, hrefs, opts) {
+        return serveMultiget(s, href, hrefs, opts);
       },
       async getCollectionText(href) {
         s._hit('GETCOLL', href);
@@ -338,7 +368,7 @@ export const apiError = (kind, info = {}) => new ApiError(kind, info);
  * One session with a store of one address book, a real write path over the fake server.
  * opts: items {name: text}, transform, api (FakeApi), level ('own' | 'readwrite' | 'read' | null = unknown), load (default true)
  */
-export async function makeEnv({ items = {}, transform = null, api = new FakeApi(), level = 'own', load = true, withDoc = true, modelImpl = model } = {}) {
+export async function makeEnv({ items = {}, transform = null, api = new FakeApi(), level = 'own', load = true, withDoc = true, modelImpl = model, persist = null } = {}) {
   const clock = createClock();
   const server = new FakeServer({ transform });
   for (const [name, text] of Object.entries(items)) server.seed(name, text);
@@ -362,7 +392,7 @@ export async function makeEnv({ items = {}, transform = null, api = new FakeApi(
     accessCalls.n++;
     return origRefetch(o);
   };
-  const stores = createStores({ client: server.client, session, now: clock.now, reporter });
+  const stores = createStores({ client: server.client, session, now: clock.now, reporter, ...(persist ? { persist } : {}) });
   const store = stores.open({ href: COLL, kind: 'addressbook' });
   const doc = withDoc ? fakeDoc() : null;
   const win = fakeTarget();

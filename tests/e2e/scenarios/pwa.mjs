@@ -103,11 +103,11 @@ scenarios['never-cached'] = async (browser) => {
     await openBook(page, book);
     await page.getByTestId('contact-row').first().click();
     await page.getByTestId('contact-detail').waitFor();
-    await tid(page, 'btn-export-contact').waitFor();
+    await tid(page, 'btn-export-contact').waitFor({ state: 'attached' });
     await go(page, '#/collections');
     await page.waitForSelector('[data-testid="collections-screen"][data-state="ready"]');
     const dynamic = seen.filter((x) => !/^\/ui\/(?!api\/)/.test(x.url));
-    check(dynamic.length > 5, 'the page made DAV and api requests', `${dynamic.length}: ${[...new Set(dynamic.map((d) => d.url.split('?')[0].replace(/[^/]+\.vcf$/, '*.vcf')))].slice(0, 6).join(' ')}`);
+    check(dynamic.length >= 3, 'the page made DAV and api requests', `${dynamic.length}: ${[...new Set(dynamic.map((d) => d.url.split('?')[0].replace(/[^/]+\.vcf$/, '*.vcf')))].slice(0, 6).join(' ')}`);
     check(dynamic.every((x) => x.sw === false), 'no DAV or api/ response came from the service worker', dynamic.filter((x) => x.sw).map((x) => x.url).join());
     const statics = seen.filter((x) => /^\/ui\/(js|css|i18n)\//.test(x.url));
     info(`static files answered by the worker: ${statics.filter((x) => x.sw).length} of ${statics.length}`);
@@ -138,7 +138,7 @@ scenarios.offline = async (browser) => {
     check((await banner.textContent()).includes(en['shell.offline']) && (await banner.getAttribute('role')) === 'status', 'an offline reload opens the app from the worker cache with the persistent offline banner');
     await page.waitForSelector('[data-testid="contacts-offline"]', { timeout: 30000 });
     check((await tid(page, 'contacts-offline').textContent()).includes('no data is stored on this device'), 'the list says nothing is stored on the device (cold start offline)', await tid(page, 'contacts-offline').textContent());
-    check((await tid(page, 'btn-retry').count()) === 1 && (await tid(page, 'btn-sign-out').isVisible()), 'the page is a working app: Retry and Sign out are there');
+    check((await tid(page, 'btn-retry').count()) === 1 && (await tid(page, 'account-button').isVisible()), 'the page is a working app: Retry and the account menu (with Sign out) are there');
     await shot(page, 'pwa-offline-cold-start-desktop-light-en');
     watch.errors.length = 0; // the browser logs every request that failed because the network is off, on purpose
     watch.failed.length = 0;

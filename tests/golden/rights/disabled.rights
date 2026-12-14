@@ -40,7 +40,17 @@ user: ^carol$
 collection: ^carol/[^/]+$
 permissions: rwDO
 
-[s0007-grant-carol]
+[s0007-grant-bob]
+user: ^bob$
+collection: ^alice/cal\-work$
+permissions: 
+
+[s0008-grant-bob]
+user: ^bob$
+collection: ^carol/mine$
+permissions: 
+
+[s0009-grant-carol]
 user: ^carol$
 collection: ^bob/mine$
 permissions: rwl
@@ -50,4 +60,4 @@ user: .*
 collection: .*
 permissions: 
 
-# radui-end generation=7 sha256=40779274e6e179de6dcf0ca13841b77e23ce062b6443fe8beaaad98968736959
+# radui-end generation=7 sha256=0e8448bf4bc6c26ba0d1363943f18d91b9443bba4ea88f9075afcd82e51e30a3

@@ -3,6 +3,7 @@
 import dataclasses
 import os
 import random
+import re
 import sys
 import unittest
 from unittest import mock
@@ -85,13 +86,18 @@ class LayoutTests(unittest.TestCase):
             rights, users, _ = generator.generate(model)
             self.assertNotIn("bob", users)
             self.assertNotIn("bob", "".join(
-                r.user for r in generator.rule_list(model)))
+                r.user for r in generator.rule_list(model)
+                if "-grant-" not in r.name))
             for r in generator.rule_list(model):
-                # bob may only appear as the OWNER side of a grant
-                if case == "tombstoned" or "-grant-" not in r.name:
-                    self.assertNotIn("bob", r.collection)
+                if "-grant-" in r.name:
+                    # bob may appear in a grant (owner side, or grantee side
+                    # as an inert section with empty permissions)
+                    if "bob" in r.user:
+                        self.assertEqual(r.permissions, "", r.name)
+                    else:
+                        self.assertEqual(r.collection, "^bob/mine$")
                 else:
-                    self.assertEqual(r.collection, "^bob/mine$")
+                    self.assertNotIn("bob", r.collection)
 
     def test_grant_letters(self):
         model = case_models()["admin-bots-grants"]
@@ -119,14 +125,17 @@ class LayoutTests(unittest.TestCase):
         n = [r.name for r in generator.rule_list(b.m)]
         self.assertEqual(len(n), len(set(n)))
 
-    def test_grant_to_admin_not_emitted(self):
+    def test_grant_to_admin_is_inert_but_present(self):
         b = Builder().account("alice", admin=True).account("bob")
-        # an admin created after the grant keeps the (shadowed) grant
+        # an admin created after the grant keeps the (shadowed) grant; its
+        # section carries no permission but keeps the path visible to the
+        # plugin's orphan-grant guard
         b.account("carol").grant("bob", "c", "carol", "read")
         m = M.patch_account(b.m, "carol", admin=True, now=NOW, by="cli")
         self.assertEqual(len(m.grants), 1)
         rows = [r for r in generator.rule_list(m) if "-grant-" in r.name]
-        self.assertEqual(rows, [])
+        self.assertEqual([(r.user, r.collection, r.permissions)
+                          for r in rows], [("^carol$", "^bob/c$", "")])
 
     def grant_rows(self, model):
         return [(r.user, r.collection, r.permissions)
@@ -137,11 +146,16 @@ class LayoutTests(unittest.TestCase):
         b.grant("bob", "c", "carol", "read").disable("bob")
         self.assertEqual(self.grant_rows(b.m), [("^carol$", "^bob/c$", "r")])
 
-    def test_disabled_grantee_loses_grants_but_model_keeps_them(self):
+    def test_disabled_grantee_loses_access_but_grant_stays_visible(self):
         b = Builder().account("alice", admin=True).account("bob").account("carol")
         b.grant("bob", "c", "carol", "read").disable("carol")
-        self.assertEqual(self.grant_rows(b.m), [])
+        # an empty-permission section: no access, but the plugin's
+        # orphan-grant guard still sees the path as granted
+        self.assertEqual(self.grant_rows(b.m), [("^carol$", "^bob/c$", "")])
         self.assertEqual(len(b.m.grants), 1)
+        # the section name is what the plugin looks for (GRANT_SECTION_RE)
+        self.assertTrue(any(re.match(r"s[0-9]{4,}-grant-", r.name)
+                            for r in generator.rule_list(b.m)))
 
     def test_deleted_owner_or_grantee_removes_grants(self):
         for victim in ("bob", "carol"):

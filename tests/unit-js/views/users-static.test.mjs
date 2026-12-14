@@ -100,6 +100,7 @@ test('every dictionary key the code asks for exists (literals and the dynamic fa
   const families = {
     'perm.': ['none', 'read', 'readwrite'],
     'perm.phrase.': ['none', 'read', 'readwrite'],
+    'perm.pending.': ['none', 'read', 'readwrite'],
     'perm.why.': ['admin', 'owner', 'grant', 'none', 'principal', 'root'],
     'pw.score.': ['0', '1', '2', '3', '4'],
     'users.err.login.': ['required', 'pattern', 'reserved', 'exists', 'tombstoned'],
@@ -130,6 +131,7 @@ test('the test ids of the plan are in the sources', () => {
     'dialog-reset-password', 'dialog-confirm-reset', 'dialog-delete-account', 'field-confirm-login', 'delete-keep', 'delete-data', 'btn-export-first', 'dialog-confirm-delete',
     'permission-matrix', 'matrix-account', 'matrix-row', 'perm-select', 'perm-fixed', 'matrix-filter', 'dialog-change-access', 'access-preview', 'access-confirm', 'access-cancel',
     'btn-share', 'dialog-share', 'share-table', 'share-row', 'share-select', 'share-preview', 'share-change', 'share-apply', 'share-cancel', 'users-tab-accounts', 'users-tab-permissions',
+    'changebar', 'changebar-apply', 'changebar-discard', 'users-search', 'search-toggle', 'row-menu', 'account-menu-open', 'account-menu-reset', 'account-menu-delete', 'users-nomatch', 'account-avatar',
   ];
   const all = joined + enAll['users.new'];
   for (const id of ids) assert.ok(all.includes(`'${id}'`) || all.includes(`"${id}"`) || (id.startsWith('perm-option') && all.includes('perm-option-')) || (id.startsWith('acct-type-') && all.includes('acct-type-')), id);

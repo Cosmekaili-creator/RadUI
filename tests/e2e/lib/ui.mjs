@@ -87,3 +87,8 @@ export async function openDetail(page, href, uid) {
 export const L = (lang, key, params = {}) => DICT[lang][key].replace(/\{(\w+)\}/g, (m, k) => (k in params ? params[k] : m));
 
 export { uniq, sleep, feedback, waitRows, check };
+
+/** Collections list: wait until the "Shared with" lines are read (the list redraws once when they arrive, which would close a menu opened before). */
+export async function collSettled(page) {
+  await page.waitForFunction(() => document.querySelector('[data-testid="collections-screen"][data-state="ready"]') && [...document.querySelectorAll('[data-testid="shared-with"]')].every((e) => e.getAttribute('data-state') !== 'pending'), null, { timeout: 30000 });
+}

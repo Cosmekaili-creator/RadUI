@@ -4,7 +4,7 @@
 // kept, delete (the member cards are untouched). Each scenario makes its own address book through DAV.
 import {
   DICT, assertClean, check, cryptoUuid, davGet, go, lineDiff, linesOf, listItems, makeBook, openPage, pageChecks, propName, shot,
-  signIn, sleep, tid, uniq, vcard,
+  signIn, sleep, tid, uniq, vcard, act,
 } from '../lib/common.mjs';
 import { cardByUid, enc, openBook, saveContact } from '../lib/ui.mjs';
 
@@ -161,7 +161,8 @@ for (const version of ['3.0', '4.0']) {
       // add to group from the contact
       await page.getByTestId('contact-row').filter({ hasText: 'Cleo Gamma' }).click();
       await page.getByTestId('contact-detail').waitFor();
-      await tid(page, 'btn-add-to-group').click();
+      await page.waitForFunction(() => ((document.querySelector('[data-testid="contact-name"]') || {}).textContent || '').includes('Cleo'), null, { timeout: 15000 });
+      await act(page, 'btn-add-to-group');
       await page.getByTestId('group-picker').waitFor();
       await shot(page, `contact-add-to-group-picker-desktop-light-en-${version}`);
       await page.getByTestId('group-picker').getByRole('option').first().click().catch(async () => { await page.getByTestId('group-picker').locator('button, [role=option]').first().click(); });

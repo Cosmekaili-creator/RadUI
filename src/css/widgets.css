@@ -16,6 +16,7 @@
 
 /* ---------- calendar picker dialog ---------- */
 .dialog.dialog--cal { width: min(360px, calc(100vw - 16px)); }
+.dialog--cal .dialog__head { padding: var(--s3) var(--s3) 0; }
 .dialog--cal .dialog__body { padding: var(--s3); gap: var(--s3); }
 .cal__head { display: grid; grid-template-columns: var(--tap) minmax(0, 1fr) minmax(5.25rem, 7rem) var(--tap); gap: var(--s2); align-items: center; }
 .cal__head .input--compact, .cal__head .btn--small { min-height: var(--tap); width: 100%; }

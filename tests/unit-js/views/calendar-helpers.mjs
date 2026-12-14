@@ -70,12 +70,13 @@ export const BASE_ITEMS = () => ({
 });
 
 /** Everything a calendar screen needs. */
-export async function setup({ items = BASE_ITEMS(), lang = 'en', tz = DISPLAY_TZ, hidden = [], online = true, phone = false, prefsValues = {}, now = NOW, discover = null } = {}) {
+export async function setup({ items = BASE_ITEMS(), lang = 'en', tz = DISPLAY_TZ, hidden = [], online = true, phone = false, prefsValues = {}, now = NOW, discover = null, persist = null, scan = null } = {}) {
   for (const c of [...doc.body.childNodes]) doc.body.removeChild(c);
   doc.activeElement = doc.body;
   writeGate.setReason('offline', null);
   writeGate.setReason('readonly', null);
-  const env = await makeCalEnv({ items, load: false });
+  const net = { online };
+  const env = await makeCalEnv({ items, load: false, persist, scan, isOnline: () => net.online });
   if (discover) env.access.refetch = discover;
   const i18n = createI18n({ lang });
   const t = (k, p) => i18n.t(k, p);
@@ -116,7 +117,7 @@ export async function setup({ items = BASE_ITEMS(), lang = 'en', tz = DISPLAY_TZ
     timeZone: tz,
     firstWeekday: 1,
   };
-  const win = { matchMedia: () => ({ matches: phone, addEventListener() {}, removeEventListener() {} }), navigator: { onLine: online } };
+  const win = { matchMedia: () => ({ matches: phone, addEventListener() {}, removeEventListener() {} }), addEventListener() {}, removeEventListener() {}, navigator: { onLine: online } };
   const deps = {
     doc,
     win,
@@ -124,11 +125,11 @@ export async function setup({ items = BASE_ITEMS(), lang = 'en', tz = DISPLAY_TZ
     storage: fakeStorage(),
     timers,
     debounceMs: 10,
-    isOnline: () => online,
+    isOnline: () => net.online,
     actionDeps: { downloadText: (o) => (downloads.push(o), { ok: true, filename: o.filename, bytes: o.text.length }), loadScopeDialog: async () => ({}) },
   };
   const ctx = (params = {}, route = { name: 'calendar-view' }, extra = {}) => ({ root: main, t, tp, params, route, host: 'example.org', restore: null, signal: new AbortController().signal, app, ...extra });
-  return { env, storeCtx, calendars, ctx, deps, navs, downloads, timers, t, tp, main, app, prefs, i18n };
+  return { env, storeCtx, calendars, ctx, deps, navs, downloads, timers, t, tp, main, app, prefs, i18n, setOnline: (v) => void (net.online = v) };
 }
 
 export const WEEK = { view: 'week', date: '2026-06-03' };

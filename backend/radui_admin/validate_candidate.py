@@ -53,6 +53,8 @@ try:
     gen, sections = radui_rights.validate_rights_bytes(
         req["rights"].encode("ascii"))
     out["plugin_generation"] = gen
+    guards = getattr(radui_rights, "install_guards", None)
+    out["guards"] = guards() if guards else "missing"
     from radicale import config
     from radicale.auth import htpasswd
     from radicale.rights import from_file
@@ -101,6 +103,10 @@ class Result(NamedTuple):
     radicale_version: str
     probes: int
     users_checked: bool
+    #: state of the plugin's request guards (collection MOVE, collection
+    #: creation over orphan grants), e.g. "move=installed create=installed";
+    #: "missing" = the plugin has no guards; "" = not reported
+    guards: str = ""
 
 
 def reduce_pairs(model: Model, pairs: Sequence[Tuple[str, str]],
@@ -225,7 +231,8 @@ def validate(rights_text: str, users_text: str,
     if problems:
         raise CandidateRejected(problems)
     return Result(str(answer.get("radicale", "")), len(pairs),
-                  answer.get("users") is not None)
+                  answer.get("users") is not None,
+                  str(answer.get("guards", "")))
 
 
 def validate_files(rights_path: str, users_path: str,

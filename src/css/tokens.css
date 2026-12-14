@@ -1,123 +1,235 @@
 /* SPDX-License-Identifier: AGPL-3.0-or-later */
-/* RadUI design tokens — defined once; dark overrides below.
-   Palette: "lake" — cool-warm stone neutrals, one deep lake-green accent,
-   calendar colours from the Okabe–Ito colour-blind-safe set (set per calendar).
-   --control is the border of form controls: at least 3:1 against every surface (WCAG 1.4.11). */
+/* RadUI design tokens (v2, "Lake, one frame") — defined once; the dark set is repeated for "Automatic" (media query)
+   and for a forced dark theme: tests/unit-js/app/tokens-contrast.test.mjs keeps the two copies identical.
+   Palette: stone-grey neutrals with a faint green cast, one deep lake-green accent; the calendar colours are
+   the Okabe-Ito colour-blind-safe set, retuned per theme (a calendar's own colour from the server still wins).
+   --control is the border of form controls: at least 3:1 against every surface (WCAG 1.4.11).
+   Text on a saturated colour never carries meaning: events are a tint of the calendar colour (--ev-mix) with the ink on top. */
 :root {
   color-scheme: light;
-  --bg: #f2f2ee;
+
+  /* ---- neutrals ---- */
+  --bg: #f1f3f0;
   --surface: #ffffff;
-  --surface-2: #f8f8f5;
-  --sunken: #e8e8e2;
-  --line: #dcdcd4;
-  --line-strong: #b9b9ae;
-  --control: #767768;
-  --ink: #1c1d1b;
-  --ink-2: #464842;
-  --ink-3: #64665f;
+  --surface-2: #f7f8f6;
+  --raised: #ffffff;
+  --sunken: #e7eae5;
+  --line: #e1e4de;
+  --line-strong: #c9cec5;
+  --control: #7b8279;
+  --ink: #151a18;
+  --ink-2: #434b47;
+  --ink-3: #626a65;
+
+  /* ---- accent (brand lake green) ---- */
   --accent: #1e5e52;
+  --accent-hover: #174d43;
   --accent-ink: #ffffff;
-  --accent-soft: #dbe9e4;
-  --accent-strong: #133f37;
+  --accent-soft: #dcebe5;
+  --accent-text: #1a5348;
+
+  /* ---- status ---- */
   --danger: #a3321f;
-  --danger-soft: #f6e2dc;
-  --warn: #7d5200;
-  --warn-soft: #f6ead0;
-  --ok: #1f6446;
-  --ok-soft: #dcede2;
+  --danger-soft: #f7e3dd;
+  --warn: #7a5200;
+  --warn-soft: #f7ecd3;
+  --ok: #1d6545;
+  --ok-soft: #dcefe3;
+  --info: #1f5a86;
+  --info-soft: #dde9f3;
+
   --focus: #1e5e52;
-  --shadow: 0 1px 2px rgb(28 29 27 / 0.06), 0 8px 24px rgb(28 29 27 / 0.08);
-  --chip-mix: 15%;
-  --logo-bg: #1e5e52;
-  --logo-fg: #f4f7f5;
+  --scrim: rgb(16 22 20 / 0.42);
 
-  /* type: system stack, scale ≈ 1.2 from 15 px; the period heading is the one loud element */
-  --font: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", system-ui, Roboto, "Noto Sans", "Helvetica Neue", Arial, sans-serif;
-  --mono: ui-monospace, "SF Mono", "Cascadia Mono", "Roboto Mono", Menlo, Consolas, monospace;
-  --fs-xs: 0.75rem;
-  --fs-sm: 0.8438rem;
-  --fs-md: 0.9375rem;
-  --fs-lg: 1.125rem;
-  --fs-xl: 1.375rem;
-  --fs-2xl: 1.875rem;
-  --fs-3xl: 2.75rem;
+  /* ---- calendar colours and the tint of an event ---- */
+  --cal-blue: #1f6fb0;
+  --cal-green: #0f7a57;
+  --cal-sky: #3593cc;
+  --cal-orange: #b97400;
+  --cal-pink: #b3528b;
+  --cal-red: #c2501a;
+  --ev-mix: 13%;
+  --ev-mix-hover: 20%;
+
+  /* ---- elevation: panes and cards are flat; e1 selected segment, e2 menus, e3 dialogs and toasts ---- */
+  --e1: 0 1px 2px rgb(20 26 24 / 0.05);
+  --e2: 0 2px 6px rgb(20 26 24 / 0.07), 0 12px 28px rgb(20 26 24 / 0.10);
+  --e3: 0 4px 12px rgb(20 26 24 / 0.10), 0 24px 56px rgb(20 26 24 / 0.18);
+
+  /* ---- toast: an inverted surface in both themes ---- */
+  --toast-bg: #151a18;
+  --toast-ink: #f1f3f0;
+  --toast-accent: #dcebe5;
+
+  /* ---- type: system stack, no webfont ---- */
+  --font: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI Variable Text", "Segoe UI", "Noto Sans", system-ui, Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mono: ui-monospace, "SF Mono", "Cascadia Mono", "Noto Sans Mono", Menlo, Consolas, monospace;
+  --fs-11: 0.6875rem;
+  --fs-12: 0.75rem;
+  --fs-13: 0.8125rem;
+  --fs-14: 0.875rem;
+  --fs-15: 0.9375rem;
+  --fs-16: 1rem;
+  --fs-20: 1.25rem;
+  --fs-24: 1.5rem;
+  --fs-32: 2rem;
+  --fs-body: var(--fs-14);
   --lh: 1.45;
+  --lh-tight: 1.2;
 
+  /* ---- spacing: 4 px base ---- */
   --s1: 4px;
   --s2: 8px;
   --s3: 12px;
   --s4: 16px;
-  --s5: 24px;
-  --s6: 32px;
-  --s7: 48px;
+  --s5: 20px;
+  --s6: 24px;
+  --s7: 32px;
+  --s8: 40px;
+  --s9: 48px;
+  --s10: 64px;
 
-  --r-sm: 5px;
-  --r-md: 9px;
-  --r-lg: 14px;
+  /* ---- radii grow with the size of the thing ---- */
+  --r-xs: 4px;
+  --r-sm: 8px;
+  --r-md: 12px;
+  --r-lg: 16px;
   --r-pill: 999px;
 
+  /* ---- ONE control height scale: --h is 36, or 44 on touch and under 900 px ---- */
+  --h-sm: 32px;
+  --h-md: 36px;
+  --h-lg: 44px;
+  --h: var(--h-md);
   --tap: 44px;
-  --rail: 200px;
-  --activity-w: 340px;
+
+  /* ---- layout ---- */
+  --rail: 240px;
+  --rail-compact: 72px;
+  --gutter: 32px;
+  --header-h: 72px;
+  --toolbar-h: 52px;
+  --w-list: 420px;
+  --w-agenda-side: 248px;
+  --w-search: 280px;
   --tabbar: 64px;
+  --hour: 56px;
+
+  /* ---- aliases: the names the screens used before v2 keep working until each screen is migrated ---- */
+  --fs-xs: var(--fs-12);
+  --fs-sm: var(--fs-13);
+  --fs-md: var(--fs-body);
+  --fs-lg: var(--fs-16);
+  --fs-xl: var(--fs-24);
+  --fs-2xl: var(--fs-32);
+  --fs-3xl: var(--fs-32);
+  --chip-mix: var(--ev-mix);
+  --accent-strong: var(--accent-text);
+  --shadow: var(--e2);
 }
 
+/* touch devices and phones get the larger controls; the hour of the agenda grows with them */
+@media (pointer: coarse) { :root { --h: var(--h-lg); } }
+@media (max-width: 899px) {
+  :root {
+    --h: var(--h-lg);
+    --fs-body: var(--fs-16);
+    --hour: 60px;
+    --gutter: 16px;
+    --header-h: 56px;
+    --w-list: 340px;
+  }
+}
+/* tablets and small laptops: the 72 px icon rail */
+@media (min-width: 900px) and (max-width: 1279px) { :root { --gutter: 24px; --w-list: 340px; --rail: var(--rail-compact); } }
+
+/* ---- dark: "lake at night", a green-tinted slate ---- */
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --bg: #161716;
-    --surface: #1f201e;
-    --surface-2: #252623;
-    --sunken: #111211;
-    --line: #34362f;
-    --line-strong: #52554c;
-  --control: #7e8077;
-    --ink: #ecece6;
-    --ink-2: #c6c7bd;
-    --ink-3: #a0a197;
-    --accent: #7cc6b2;
-    --accent-ink: #0c2420;
-    --accent-soft: #1d3731;
-    --accent-strong: #a6dccd;
-    --danger: #f0907a;
-    --danger-soft: #3b201a;
-    --warn: #e6b65c;
-    --warn-soft: #382c14;
-    --ok: #82cfa0;
-    --ok-soft: #17301f;
-    --focus: #a6dccd;
-    --shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 10px 30px rgb(0 0 0 / 0.45);
-    --chip-mix: 24%;
-    --logo-bg: #1e5e52;
-    --logo-fg: #f4f7f5;
+    --bg: #0f1514;
+    --surface: #151c1b;
+    --surface-2: #1a2221;
+    --raised: #1e2726;
+    --sunken: #0b100f;
+    --line: #232d2b;
+    --line-strong: #2f3b39;
+    --control: #6b7a76;
+    --ink: #e7eeeb;
+    --ink-2: #b8c4c0;
+    --ink-3: #8f9c98;
+    --accent: #6cc4ad;
+    --accent-hover: #8ad3bf;
+    --accent-ink: #062520;
+    --accent-soft: #163631;
+    --accent-text: #86d2be;
+    --danger: #f2937c;
+    --danger-soft: #3a1f19;
+    --warn: #e6b75e;
+    --warn-soft: #35290f;
+    --ok: #7fd0a0;
+    --ok-soft: #13301f;
+    --info: #86bdf0;
+    --info-soft: #142a3d;
+    --focus: #9edccb;
+    --scrim: rgb(3 6 5 / 0.62);
+    --cal-blue: #62a8e4;
+    --cal-green: #4fc497;
+    --cal-sky: #7cc6ec;
+    --cal-orange: #e6ad4b;
+    --cal-pink: #dc8fbe;
+    --cal-red: #ef8b5c;
+    --ev-mix: 20%;
+    --ev-mix-hover: 28%;
+    --e1: 0 1px 2px rgb(0 0 0 / 0.3);
+    --e2: 0 2px 8px rgb(0 0 0 / 0.35), 0 14px 34px rgb(0 0 0 / 0.45);
+    --e3: 0 6px 16px rgb(0 0 0 / 0.4), 0 28px 64px rgb(0 0 0 / 0.55);
+    --toast-bg: #e7eeeb;
+    --toast-ink: #0f1514;
+    --toast-accent: #062520;
   }
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #161716;
-  --surface: #1f201e;
-  --surface-2: #252623;
-  --sunken: #111211;
-  --line: #34362f;
-  --line-strong: #52554c;
-  --control: #7e8077;
-  --ink: #ecece6;
-  --ink-2: #c6c7bd;
-  --ink-3: #a0a197;
-  --accent: #7cc6b2;
-  --accent-ink: #0c2420;
-  --accent-soft: #1d3731;
-  --accent-strong: #a6dccd;
-  --danger: #f0907a;
-  --danger-soft: #3b201a;
-  --warn: #e6b65c;
-  --warn-soft: #382c14;
-  --ok: #82cfa0;
-  --ok-soft: #17301f;
-  --focus: #a6dccd;
-  --shadow: 0 1px 2px rgb(0 0 0 / 0.4), 0 10px 30px rgb(0 0 0 / 0.45);
-  --chip-mix: 24%;
-  --logo-bg: #1e5e52;
-  --logo-fg: #f4f7f5;
+  --bg: #0f1514;
+  --surface: #151c1b;
+  --surface-2: #1a2221;
+  --raised: #1e2726;
+  --sunken: #0b100f;
+  --line: #232d2b;
+  --line-strong: #2f3b39;
+  --control: #6b7a76;
+  --ink: #e7eeeb;
+  --ink-2: #b8c4c0;
+  --ink-3: #8f9c98;
+  --accent: #6cc4ad;
+  --accent-hover: #8ad3bf;
+  --accent-ink: #062520;
+  --accent-soft: #163631;
+  --accent-text: #86d2be;
+  --danger: #f2937c;
+  --danger-soft: #3a1f19;
+  --warn: #e6b75e;
+  --warn-soft: #35290f;
+  --ok: #7fd0a0;
+  --ok-soft: #13301f;
+  --info: #86bdf0;
+  --info-soft: #142a3d;
+  --focus: #9edccb;
+  --scrim: rgb(3 6 5 / 0.62);
+  --cal-blue: #62a8e4;
+  --cal-green: #4fc497;
+  --cal-sky: #7cc6ec;
+  --cal-orange: #e6ad4b;
+  --cal-pink: #dc8fbe;
+  --cal-red: #ef8b5c;
+  --ev-mix: 20%;
+  --ev-mix-hover: 28%;
+  --e1: 0 1px 2px rgb(0 0 0 / 0.3);
+  --e2: 0 2px 8px rgb(0 0 0 / 0.35), 0 14px 34px rgb(0 0 0 / 0.45);
+  --e3: 0 6px 16px rgb(0 0 0 / 0.4), 0 28px 64px rgb(0 0 0 / 0.55);
+  --toast-bg: #e7eeeb;
+  --toast-ink: #0f1514;
+  --toast-accent: #062520;
 }

@@ -6,8 +6,8 @@
 // Every scenario makes its own address book through DAV, so none depends on another.
 import {
   DICT, UI, assertClean, check, cryptoUuid, davGet, davPut, decodePhoto, en, focusVisible, fr, go, info, lineDiff,
-  linesOf, listItems, login, makeBook, makeExifJpeg, openPage, overflow, pageChecks, propName, ready, shot, shotViewport, signIn,
-  sleep, spec, tid, uniq, unfold, vcard, waitRows, waitNames, feedback,
+  linesOf, listItems, login, makeBook, makeExifJpeg, openPage, overflow, pageChecks, pick, propName, ready, shot, shotViewport, signIn,
+  sleep, spec, tid, uniq, unfold, vcard, waitRows, waitNames, feedback, act, openSearch,
 } from '../lib/common.mjs';
 import { L, addRow, bookQ, cardByUid, detailHash, editHash, enc, listHash, newHash, newItems, openBook, openDetail, rowByName, rowsOf, saveContact, waitFeedback } from '../lib/ui.mjs';
 
@@ -55,7 +55,7 @@ scenarios.list = async (browser) => {
       await shot(page, `contacts-list-${vp.n}-light-en`);
       await pageChecks(page, watch, `contact list ${vp.n}`);
       // search: accents, ligatures, digits of a phone number, no match, clear
-      const search = tid(page, 'contacts-search');
+      const search = await openSearch(page, 'contacts-search');
       const names1 = async () => (await rowsOf(page)).map((r) => r.name);
       await search.fill('elodie');
       await waitNames(page, ['Élodie Dubois']);
@@ -103,8 +103,12 @@ scenarios.list = async (browser) => {
       await tid(page, 'contacts-group').selectOption('');
       await waitRows(page, 33);
       // A-Z: jump to a letter focuses that heading
-      await tid(page, 'az-D').click();
-      check(await page.evaluate(() => document.activeElement && document.activeElement.id) === 'letter-D', `A-Z: D moves focus to the D heading: ${vp.n}`);
+      if (vp.n === 'phone') {
+        check(!(await tid(page, 'az-index').isVisible()), 'A-Z: the rail is not shown on a phone (the sticky letter headings stay)');
+      } else {
+        await tid(page, 'az-D').click();
+        check(await page.evaluate(() => document.activeElement && document.activeElement.id) === 'letter-D', `A-Z: D moves focus to the D heading: ${vp.n}`);
+      }
       await assertClean(page, watch, `list scenario ${vp.n}`);
     } finally {
       await ctx.close();
@@ -177,7 +181,7 @@ scenarios.detail = async (browser) => {
     await shot(page, 'contacts-detail-desktop-light-en');
     await pageChecks(page, watch, 'contact detail desktop');
     // export one contact: the download is the card text of the server
-    const [dl] = await Promise.all([page.waitForEvent('download'), tid(page, 'btn-export-contact').click()]);
+    const [dl] = await Promise.all([page.waitForEvent('download'), act(page, 'btn-export-contact')]);
     const path = await dl.path();
     const { readFileSync } = await import('node:fs');
     const body = readFileSync(path, 'utf8');
@@ -487,7 +491,7 @@ scenarios.delete = async (browser) => {
     ]);
     await signIn(page, 'alice');
     await openDetail(page, book.href, A);
-    await tid(page, 'btn-delete-contact').click();
+    await act(page, 'btn-delete-contact');
     const dlg = tid(page, 'dialog-delete-contact');
     await dlg.waitFor();
     const note = (await tid(page, 'delete-groups-note').textContent()).trim();
@@ -500,7 +504,7 @@ scenarios.delete = async (browser) => {
     await page.keyboard.press('Escape');
     await dlg.waitFor({ state: 'detached' });
     check((await cardByUid('alice', book.href, A)) !== null, 'Esc cancels: the card is still on the server');
-    await tid(page, 'btn-delete-contact').click();
+    await act(page, 'btn-delete-contact');
     await dlg.waitFor();
     await tid(page, 'dialog-confirm-delete').click();
     await page.waitForFunction(() => !location.hash.includes('urn%3Auuid'), null, { timeout: 20000 });
@@ -531,7 +535,7 @@ scenarios['read-only'] = async (browser) => {
       check(await note.isVisible() && (await note.textContent()).includes(D['contacts.readonly.text']), `a read-only grantee sees the read-only notice (${lang})`);
       const nw = tid(page, 'btn-new-contact');
       check((await nw.getAttribute('aria-disabled')) === 'true' && (await nw.getAttribute('aria-describedby')) === 'contacts-readonly-note', `"New contact" stays visible, aria-disabled and described by the notice (${lang})`);
-      check(await tid(page, 'btn-import-vcf').isHidden(), `no Import button for a read-only book (${lang})`);
+      check((await tid(page, 'btn-import-vcf').count()) === 0, `no Import item in the page menu for a read-only book (${lang})`);
       await rowByName(page, 'Jane Doe').click();
       await page.getByTestId('contact-detail').waitFor();
       check((await tid(page, 'btn-edit-contact').count()) === 0 && (await tid(page, 'btn-delete-contact').count()) === 0 && (await tid(page, 'btn-add-to-group').count()) === 0 && (await tid(page, 'btn-export-contact').count()) === 1, `the detail has no edit, delete or add-to-group, only Export (${lang})`);
@@ -544,7 +548,7 @@ scenarios['read-only'] = async (browser) => {
       check((await tid(page, 'btn-new-group').count()) === 0, `no "New group" button for a read-only grantee (${lang})`);
       // the read-write grantee of the same account has the controls
       await openBook(page, '/alice/contacts/');
-      check(!(await nw.getAttribute('aria-disabled')) && (await tid(page, 'btn-import-vcf').isVisible()) && (await tid(page, 'contacts-readonly').isHidden()), `a read-write grant gives the write controls (${lang})`);
+      check(!(await nw.getAttribute('aria-disabled')) && (await tid(page, 'btn-import-vcf').count()) === 1 && (await tid(page, 'contacts-readonly').isHidden()), `a read-write grant gives the write controls (${lang})`);
       await assertClean(page, watch, `read-only scenario ${lang}`);
     } finally {
       await ctx.close();
@@ -563,7 +567,7 @@ scenarios['no-own-space'] = async (browser) => {
       await pageChecks(page, watch, `no own space contacts ${vp.n}`);
       await go(page, '#/collections');
       await page.getByTestId('own-space-disabled').waitFor();
-      check((await tid(page, 'btn-new-calendar').isHidden()) && (await tid(page, 'btn-new-addressbook').isHidden()), `Collections: the create buttons are hidden and the reason is shown: ${vp.n}`);
+      check((await tid(page, 'btn-new-collection').isHidden()) && (await tid(page, 'btn-new-calendar').isHidden()) && (await tid(page, 'btn-new-addressbook').isHidden()), `Collections: the create buttons are hidden and the reason is shown: ${vp.n}`);
       await shot(page, `collections-no-own-space-${vp.n}-light-en`);
       await pageChecks(page, watch, `no own space collections ${vp.n}`);
       await go(page, '#/contacts/new');
@@ -627,7 +631,7 @@ scenarios.language = async (browser) => {
     await openBook(page, BOOK3);
     await tid(page, 'contacts-search').fill('zim');
     await waitNames(page, ['Zoe Zimmer']);
-    await tid(page, 'lang-select').selectOption('fr');
+    await pick(page, 'lang-select', 'fr');
     await page.waitForFunction((t) => (document.querySelector('[data-testid="btn-new-contact"]') || {}).textContent === t, fr['contacts.new']);
     check(await tid(page, 'contacts-search').inputValue() === 'zim', 'a language switch keeps the text typed in the search box');
     await waitNames(page, ['Zoe Zimmer']);
@@ -643,7 +647,7 @@ scenarios.language = async (browser) => {
     await tid(page, 'field-categories').fill('typed');
     await tid(page, 'btn-add-category').click();
     await tid(page, 'field-note').fill('Typed before the switch\nsecond line');
-    await tid(page, 'lang-select').selectOption('fr');
+    await pick(page, 'lang-select', 'fr');
     await page.waitForFunction((t) => (document.querySelector('[data-testid="contact-save"]') || {}).textContent === t, fr['contact.form.create']);
     const kept = await page.evaluate(() => ({
       given: document.querySelector('[data-testid="field-given"]').value, family: document.querySelector('[data-testid="field-family"]').value, fn: document.querySelector('[data-testid="field-fn"]').value,
@@ -656,7 +660,7 @@ scenarios.language = async (browser) => {
     check((await tid(page, 'field-bday-input').getAttribute('placeholder')) === 'JJ/MM/AAAA', 'the date hint is now in the French order');
     await shot(page, 'contact-form-new-after-switch-desktop-light-fr');
     await pageChecks(page, watch, 'form after a language switch (fr)');
-    await tid(page, 'lang-select').selectOption('en');
+    await pick(page, 'lang-select', 'en');
     await page.waitForFunction((t) => (document.querySelector('[data-testid="contact-save"]') || {}).textContent === t, en['contact.form.create']);
     check(await tid(page, 'field-given').inputValue() === 'Lang' && (await page.getByTestId('category-chip').count()) === 1, 'and back to English: still kept');
     await page.evaluate(() => { location.hash = '#/contacts'; });
@@ -682,8 +686,8 @@ scenarios.keyboard = async (browser) => {
       }
       return (await focused()) === id;
     };
-    await tid(page, 'contacts-search').focus();
-    check(await tabTo('btn-new-contact'), 'Tab reaches "New contact" from the search box');
+    await tid(page, 'page-menu').focus();
+    check(await tabTo('btn-new-contact'), 'Tab reaches "New contact" from the page menu');
     await focusVisible(page, 'New contact');
     await page.keyboard.press('Enter');
     await page.waitForSelector('[data-testid="contact-form"]');
@@ -826,11 +830,10 @@ scenarios['language-inflight-create'] = async (browser) => {
     });
     await tid(page, 'contact-save').click();
     await page.waitForFunction(() => document.querySelector('[data-testid="contact-form"]')?.getAttribute('aria-busy') === 'true', null, { timeout: 5000 });
-    const select = tid(page, 'lang-select');
-    const disabled = await select.isDisabled();
-    check(disabled, 'while the create is in flight the language select is disabled');
+    const disabled = await tid(page, 'lang-option-fr').isDisabled();
+    check(disabled, 'while the create is in flight the language choice is disabled');
     if (!disabled) {
-      await select.selectOption('fr');
+      await pick(page, 'lang-select', 'fr');
       await sleep(300);
       const again = tid(page, 'contact-save');
       if (await again.count() && await again.isEnabled()) await again.click();
@@ -841,8 +844,8 @@ scenarios['language-inflight-create'] = async (browser) => {
     const items = (await listItems('alice', book.href)).filter((i) => i.href !== book.href);
     check(items.length === 1, 'exactly one card exists after the in-flight create (no duplicate)', `${items.length} cards, ${puts} PUT(s) sent`);
     check(puts === 1, 'exactly one PUT was sent', String(puts));
-    check((await select.isEnabled()), 'the language select is enabled again when the create has finished');
-    await select.selectOption('fr');
+    check(await tid(page, 'lang-option-fr').isEnabled(), 'the language choice is enabled again when the create has finished');
+    await pick(page, 'lang-select', 'fr');
     await page.waitForFunction((t) => document.documentElement.lang === 'fr', null, { timeout: 5000 });
     check(true, 'and the language can be switched afterwards');
     await page.unroute('**/*.vcf');

@@ -4,6 +4,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mount } from '../../../src/js/views/users/screen.js';
+import { adminStoreFor } from '../../../src/js/views/users/adminstore.js';
 import { acct, apiError, coll, doc, fixture, flush, grant, plain, reset, tid, tidAll } from './users-helpers.mjs';
 import { change, chooseRadio, choose, fire, type } from '../widgets/_dom.mjs';
 
@@ -103,6 +104,40 @@ test('accounts table: a real table, one row per account, chips, status line, laz
   assert.match(within(rows[4], 'own-count').textContent, /own space off/);
   assert.equal(within(rows[3], 'own-count').textContent, '–');
   assert.equal(tid('rights-limits-note'), null, 'the limits note belongs to the permission screens');
+});
+
+test('accounts table: the row menu opens, resets and deletes through the account view; yourself and the last administrator are locked with the reason', async () => {
+  const fx = fixture({ accounts: [acct('alice', { admin: true }), acct('bob')] });
+  await open(fx, R.users);
+  const rows = tidAll('account-row');
+  const [alice, bob] = rows;
+  assert.ok(within(bob, 'row-menu'));
+  assert.equal(within(bob, 'account-menu-open').getAttribute('href'), '#/users/bob');
+  within(bob, 'account-menu-reset').click();
+  within(bob, 'account-menu-delete').click();
+  assert.deepEqual(fx.nav.slice(-2).map((n) => n.hash), ['#/users/bob?dialog=reset-password', '#/users/bob?dialog=delete']);
+  const before = fx.nav.length;
+  assert.equal(within(alice, 'account-menu-reset').hasAttribute('disabled'), true, 'you reset your own password in Settings');
+  assert.equal(within(alice, 'account-menu-delete').hasAttribute('disabled'), true);
+  within(alice, 'account-menu-reset').click();
+  within(alice, 'account-menu-delete').click();
+  assert.equal(fx.nav.length, before, 'a locked item goes nowhere');
+  assert.match(plain(within(alice, 'account-menu-delete').getAttribute('aria-label')), /cannot disable, delete or demote/i, 'the disabled item says why');
+});
+
+test('accounts table: the search narrows the rows by login, name and says so when nothing matches', async () => {
+  const fx = fixture({ accounts: [acct('alice', { admin: true }), acct('bob'), acct('carol')] });
+  await open(fx, R.users);
+  const visible = () => tidAll('account-row').filter((r) => !r.hidden).map((r) => r.getAttribute('data-login'));
+  assert.deepEqual(visible(), ['alice', 'bob', 'carol']);
+  type(tid('users-search'), 'CAR');
+  assert.deepEqual(visible(), ['carol']);
+  assert.equal(tid('users-nomatch').hidden, true);
+  type(tid('users-search'), 'zzz');
+  assert.deepEqual(visible(), []);
+  assert.equal(tid('users-nomatch').hidden, false);
+  type(tid('users-search'), '');
+  assert.deepEqual(visible(), ['alice', 'bob', 'carol']);
 });
 
 // ------------------------------------------------------------------ create account
@@ -513,29 +548,103 @@ test('matrix: a real table, owner cells fixed, every other cell a select with a 
   assert.match(tid('users-status').textContent, /4 collections · 3 accounts/);
 });
 
-test('matrix: a change previews (dry run) before it applies; Cancel puts the select back', async () => {
+const cellOf = (login, coll) => tidAll('perm-select').find((s) => s.getAttribute('data-login') === login && s.getAttribute('data-coll') === coll);
+const putGrants = (fx) => fx.api.calls.filter((c) => c.startsWith('putGrant'));
+
+test('matrix: a change is only pending (nothing is sent) until the change bar opens the preview; the dialog applies it', async () => {
   const fx = fixture({ grants: [grant('alice', 'work', 'bob', 'read')] });
   await open(fx, R.matrix());
-  const sel = tidAll('perm-select').find((s) => s.getAttribute('data-login') === 'bob' && s.getAttribute('data-coll') === 'work');
+  assert.equal(tid('changebar').hidden, true, 'no change bar without a pending change');
+  const sel = cellOf('bob', 'work');
+  assert.ok(sel.classList.contains('lvl--read'), 'the cell is tinted by its level');
   sel.value = 'readwrite';
   change(sel);
   await flush();
+  assert.equal(tid('dialog-change-access'), null, 'changing a cell does not open the dialog by itself');
+  assert.deepEqual(putGrants(fx), [], 'nothing was sent');
+  assert.equal(tid('changebar').hidden, false);
+  assert.ok(sel.classList.contains('is-pending') && sel.classList.contains('lvl--readwrite'));
+  assert.match(plain(tid('changebar').textContent), /1 change pending: bob will be able to read and write alice\/work\./);
+  assert.equal(tid('changebar-apply').textContent, 'Apply 1 change');
+  tid('changebar-apply').click();
+  await flush();
   assert.ok(tid('dialog-change-access'));
-  assert.deepEqual(fx.api.calls.filter((c) => c.startsWith('putGrant')), ['putGrant(dry:alice/work:bob:readwrite)']);
+  assert.deepEqual(putGrants(fx), ['putGrant(dry:alice/work:bob:readwrite)']);
   assert.match(plain(tid('access-preview').textContent), /give bob read \+ write access to alice\/work/);
   tid('access-cancel').click();
   await flush();
-  assert.equal(sel.value, 'read');
+  assert.equal(tid('changebar').hidden, false, 'cancelling the dialog keeps the change pending');
+  assert.equal(sel.value, 'readwrite');
   assert.equal(fx.api.calls.some((c) => c.startsWith('putGrant(real')), false);
+  tid('changebar-discard').click();
+  assert.equal(sel.value, 'read', 'Cancel in the bar puts the cell back');
+  assert.equal(sel.classList.contains('is-pending'), false);
+  assert.ok(sel.classList.contains('lvl--read'));
+  assert.equal(tid('changebar').hidden, true);
+  assert.equal(doc.activeElement, sel, 'the focus returns to the cell');
   sel.value = 'readwrite';
   change(sel);
+  tid('changebar-apply').click();
   await flush();
   tid('access-confirm').click();
   await flush(12);
-  assert.deepEqual(fx.api.calls.filter((c) => c.startsWith('putGrant')), ['putGrant(dry:alice/work:bob:readwrite)', 'putGrant(dry:alice/work:bob:readwrite)', 'putGrant(real:alice/work:bob:readwrite)']);
+  assert.deepEqual(putGrants(fx), ['putGrant(dry:alice/work:bob:readwrite)', 'putGrant(dry:alice/work:bob:readwrite)', 'putGrant(real:alice/work:bob:readwrite)']);
   assert.equal(sel.value, 'readwrite');
   assert.equal(sel.getAttribute('data-prev'), 'readwrite');
+  assert.equal(sel.classList.contains('is-pending'), false);
+  assert.equal(tid('changebar').hidden, true);
+  assert.equal(doc.activeElement, sel, 'the focus is on the cell that changed');
   assert.match(plain(fx.feedback.status.text), /bob now has read \+ write access on alice\/work/);
+  sel.value = 'read';
+  change(sel);
+  assert.equal(fx.feedback.status, null, 'a new pending change drops the old confirmation (its toast would cover the bar)');
+});
+
+test('matrix: ONE pending change: a second one replaces the first; going back to the stored level clears it; the leave guard follows', async () => {
+  const fx = fixture({ grants: [grant('alice', 'work', 'bob', 'read')], homes: { '/alice/': [coll('/alice/work/'), coll('/alice/book/')] } });
+  await open(fx, R.matrix());
+  const dirty = fx.dirty;
+  const first = cellOf('bob', 'work');
+  const second = cellOf('bob', 'book');
+  first.value = 'readwrite';
+  change(first);
+  second.value = 'read';
+  change(second);
+  assert.equal(first.value, 'read', 'the first cell went back');
+  assert.equal(first.classList.contains('is-pending'), false);
+  assert.ok(second.classList.contains('is-pending'));
+  assert.equal(tidAll('changebar').length, 1);
+  assert.match(plain(tid('changebar').textContent), /bob will be able to read alice\/book/);
+  second.value = 'none';
+  change(second);
+  assert.equal(tid('changebar').hidden, true, 'back to what is stored: nothing pending');
+  assert.equal(second.classList.contains('is-pending'), false);
+  assert.deepEqual(dirty.filter((v, i, a) => i === 0 || v !== a[i - 1]), [false, true, false], 'a pending change marks the page as having unsaved changes');
+  second.value = 'readwrite';
+  change(second);
+  second.value = 'none';
+  second.value = 'none';
+  assert.match(plain(tid('changebar').textContent), /will be able to read and write/);
+  assert.equal(putGrants(fx).length, 0, 'still nothing sent');
+});
+
+test('matrix: a pending change survives the filter, and a removal says what is lost', async () => {
+  const accounts = [acct('alice', { admin: true }), acct('bob'), acct('carol')];
+  const fx = fixture({ accounts, grants: [grant('alice', 'work', 'bob', 'read')] });
+  await open(fx, R.matrix());
+  const sel = cellOf('bob', 'work');
+  sel.value = 'none';
+  change(sel);
+  assert.match(plain(tid('changebar').textContent), /bob will lose all access to alice\/work/);
+  type(tid('matrix-filter'), 'carol');
+  assert.deepEqual(tidAll('matrix-account').map((c) => c.getAttribute('data-login')), ['carol']);
+  assert.equal(tid('changebar').hidden, false, 'the bar stays while the cell is filtered out');
+  type(tid('matrix-filter'), '');
+  const again = cellOf('bob', 'work');
+  assert.equal(again.value, 'none', 'the redrawn cell shows the pending level');
+  assert.ok(again.classList.contains('is-pending'));
+  tid('changebar-discard').click();
+  assert.equal(cellOf('bob', 'work').value, 'read');
 });
 
 test('matrix: more than 12 accounts are capped, the filter reaches the rest and the status says so', async () => {
@@ -558,9 +667,26 @@ test('matrix: the deep link dialog=change opens the preview for that cell', asyn
   await open(fx, R.matrix({ dialog: 'change', account: 'bob', href: '/alice/work/', level: 'rw' }));
   assert.ok(tid('dialog-change-access'));
   assert.deepEqual(fx.api.calls.filter((c) => c.startsWith('putGrant')), ['putGrant(dry:alice/work:bob:readwrite)']);
+  assert.equal(tid('changebar').hidden, false, 'the link seeded the one pending change');
   tid('access-cancel').click();
   await flush();
   assert.deepEqual(fx.nav.at(-1), { hash: '#/users/permissions', opts: { replace: true } });
+  assert.equal(tid('changebar').hidden, true, 'a change that came from a link and was cancelled is not kept');
+  assert.equal(cellOf('bob', 'work').value, 'none', 'the cell is back to what is stored');
+  assert.equal(cellOf('bob', 'work').classList.contains('is-pending'), false);
+  assert.equal(fx.dirty.at(-1), false, 'the leave guard is released');
+  assert.equal(fx.api.calls.some((c) => c.startsWith('putGrant(real')), false);
+});
+
+test('matrix: the deep link dialog=change, confirmed, applies the grant', async () => {
+  const fx = fixture();
+  await open(fx, R.matrix({ dialog: 'change', account: 'bob', href: '/alice/work/', level: 'rw' }));
+  tid('access-confirm').click();
+  await flush(12);
+  assert.deepEqual(putGrants(fx), ['putGrant(dry:alice/work:bob:readwrite)', 'putGrant(real:alice/work:bob:readwrite)']);
+  assert.equal(tid('changebar').hidden, true);
+  assert.equal(cellOf('bob', 'work').value, 'readwrite');
+  assert.equal(doc.activeElement, cellOf('bob', 'work'));
 });
 
 test('matrix: a deep link that cannot be applied says so instead of guessing', async () => {
@@ -581,4 +707,180 @@ test('matrix: Share opens the sharing dialog of that row', async () => {
   assert.equal(tid('share-select').value, 'read');
   tid('share-cancel').click();
   await flush();
+});
+
+// ------------------------------------------------------------------ permission matrix: hostile names, stale changes, restore
+
+const HOSTILE = 'a"b\\c'; // a"b\c
+const hostileFx = (grants = []) => fixture({ grants, homes: { '/alice/': [coll('/alice/a%22b%5Cc/'), coll('/alice/work/')], '/bob/': [], '/carol/': [], '/agent-1/': [] } });
+
+test('matrix: a collection named with a quote and a backslash renders, keeps its pending change across a filter redraw and applies', async () => {
+  const fx = hostileFx([grant('alice', HOSTILE, 'bob', 'read')]);
+  await open(fx, R.matrix());
+  const sel = cellOf('bob', HOSTILE);
+  assert.ok(sel, 'the cell of the hostile name is on the page');
+  assert.equal(sel.value, 'read');
+  sel.value = 'readwrite';
+  change(sel);
+  assert.equal(tid('changebar').hidden, false);
+  type(tid('matrix-filter'), 'carol'); // renderTable with a pending change whose cell is filtered out
+  assert.equal(tid('changebar').hidden, false);
+  type(tid('matrix-filter'), '');
+  const again = cellOf('bob', HOSTILE);
+  assert.ok(again.classList.contains('is-pending') && again.value === 'readwrite');
+  tid('changebar-apply').click();
+  await flush();
+  tid('access-confirm').click();
+  await flush(12);
+  assert.equal(putGrants(fx).at(-1), `putGrant(real:alice/${HOSTILE}:bob:readwrite)`);
+  assert.equal(doc.activeElement, cellOf('bob', HOSTILE));
+});
+
+test('matrix: the deep link of a hostile collection name seeds and applies its change', async () => {
+  const fx = hostileFx();
+  await open(fx, R.matrix({ dialog: 'change', account: 'bob', href: '/alice/a%22b%5Cc/', level: 'r' }));
+  assert.ok(tid('dialog-change-access'));
+  assert.equal(tid('changebar').hidden, false);
+  assert.ok(cellOf('bob', HOSTILE).classList.contains('is-pending'));
+  tid('access-confirm').click();
+  await flush(12);
+  assert.equal(putGrants(fx).at(-1), `putGrant(real:alice/${HOSTILE}:bob:read)`);
+});
+
+test('matrix: a pending change is restored after a language switch (also for a hostile name) and a stale one is dropped', async () => {
+  const fx = hostileFx([grant('alice', HOSTILE, 'bob', 'read')]);
+  const first = await open(fx, R.matrix());
+  const sel = cellOf('bob', HOSTILE);
+  sel.value = 'none';
+  change(sel);
+  const snap = first.ctl.snapshot();
+  assert.deepEqual(snap.pending, { href: '/alice/a%22b%5Cc/', login: 'bob', level: 'none' });
+  first.ctl.dispose();
+  await open(fx, R.matrix(), { restore: snap });
+  assert.equal(tid('changebar').hidden, false);
+  assert.ok(cellOf('bob', HOSTILE).classList.contains('is-pending'));
+  assert.equal(cellOf('bob', HOSTILE).value, 'none');
+  assert.match(plain(tid('changebar').textContent), /bob will lose all access to alice\/a"b\\c/);
+  assert.equal(fx.dirty.at(-1), true);
+  // the stored level already equals the restored one: nothing is restored
+  const fx2 = hostileFx([]);
+  await open(fx2, R.matrix(), { restore: snap });
+  assert.equal(tid('changebar').hidden, true);
+});
+
+const shareRow = async (row, login, level) => {
+  row.querySelector('[data-testid="btn-share"]').click();
+  await flush(12);
+  const sel = tidAll('share-row').find((r) => r.getAttribute('data-login') === login).querySelector('[data-testid="share-select"]');
+  sel.value = level;
+  change(sel);
+  tid('share-apply').click();
+  await flush(20);
+  tid('share-cancel').click();
+  await flush(12);
+};
+
+test('matrix: grants changed through the row Share dialog drop a pending change that became a no-op', async () => {
+  const fx = fixture({ grants: [grant('alice', 'work', 'bob', 'read')] });
+  await open(fx, R.matrix());
+  const sel = cellOf('bob', 'work');
+  sel.value = 'readwrite';
+  change(sel);
+  assert.equal(tid('changebar').hidden, false);
+  await shareRow(tidAll('matrix-row')[1], 'bob', 'readwrite');
+  assert.equal(tid('changebar').hidden, true, 'the stored level is now the pending one');
+  assert.equal(cellOf('bob', 'work').classList.contains('is-pending'), false);
+  assert.equal(cellOf('bob', 'work').value, 'readwrite');
+  assert.equal(fx.dirty.at(-1), false);
+});
+
+test('matrix: grants changed through the row Share dialog refresh what a pending change replaces', async () => {
+  const fx = fixture({ grants: [grant('alice', 'work', 'bob', 'read')] });
+  await open(fx, R.matrix());
+  const sel = cellOf('bob', 'work');
+  sel.value = 'none';
+  change(sel);
+  await shareRow(tidAll('matrix-row')[1], 'bob', 'readwrite');
+  assert.equal(tid('changebar').hidden, false, 'still a real change: readwrite to none');
+  assert.equal(cellOf('bob', 'work').getAttribute('data-prev'), 'readwrite');
+  tid('changebar-apply').click();
+  await flush();
+  assert.match(plain(tid('dialog-change-access').textContent), /Now: Read \+ write\. After: No access/);
+  tid('access-cancel').click();
+  await flush();
+});
+
+test('matrix: a refused apply keeps the pending change; an apply that finds the stored level already there drops it', async () => {
+  let real = 0;
+  const fx = fixture({ grants: [grant('alice', 'work', 'bob', 'read')] });
+  const orig = fx.api.putGrant;
+  fx.api.putGrant = async (g, o = {}) => {
+    if (!o.dryRun && ++real >= 1 && fx.refuse) throw apiError('conflict', { status: 409, code: 'grantee_disabled' });
+    return orig(g, o);
+  };
+  fx.refuse = true;
+  await open(fx, R.matrix());
+  const sel = cellOf('bob', 'work');
+  sel.value = 'readwrite';
+  change(sel);
+  tid('changebar-apply').click();
+  await flush();
+  tid('access-confirm').click();
+  await flush(12);
+  assert.equal(tid('access-error').hidden, false, 'the dialog shows the refusal');
+  tid('access-cancel').click();
+  await flush();
+  assert.equal(tid('changebar').hidden, false, 'a refused change stays pending');
+  assert.equal(cellOf('bob', 'work').value, 'readwrite');
+  assert.ok(cellOf('bob', 'work').classList.contains('is-pending'));
+  assert.equal(fx.dirty.at(-1), true);
+  // somebody else (the same admin store) gives bob that level while the dialog is open: the confirm is refused,
+  // the stored state moved and the pending change is now a no-op
+  const admin = adminStoreFor({ app: fx.app, store: fx.store });
+  tid('changebar-apply').click();
+  await flush();
+  fx.refuse = false;
+  await admin.applyGrant({ owner: 'alice', collection: 'work', grantee: 'bob', level: 'readwrite' });
+  fx.refuse = true;
+  tid('access-confirm').click();
+  await flush(12);
+  tid('access-cancel').click();
+  await flush();
+  assert.equal(tid('changebar').hidden, true, 'the stored level is now the pending level: nothing left to apply');
+  assert.equal(fx.dirty.at(-1), false);
+  assert.equal(cellOf('bob', 'work').value, 'readwrite');
+  assert.equal(cellOf('bob', 'work').classList.contains('is-pending'), false);
+});
+
+test('matrix: a no-op answer leaves the pending change as it was', async () => {
+  const fx = fixture({ grants: [grant('alice', 'work', 'bob', 'read')] });
+  fx.api.putGrant = async (g, o = {}) => (o.dryRun ? { dryRun: true, noop: false, summary: 'Grant', generation: 7, active: true, rights: { added: [], removed: [] }, effective: [] } : { noop: true, generation: 8, active: true });
+  await open(fx, R.matrix());
+  const sel = cellOf('bob', 'work');
+  sel.value = 'readwrite';
+  change(sel);
+  tid('changebar-apply').click();
+  await flush();
+  tid('access-confirm').click();
+  await flush(12);
+  assert.equal(tid('dialog-change-access'), null, 'the dialog closed');
+  assert.equal(tid('changebar').hidden, false);
+  assert.ok(cellOf('bob', 'work').classList.contains('is-pending'));
+});
+
+test('matrix: Cancel in the bar with the cell filtered out puts the focus on the matrix region, and update() keeps the leave guard armed', async () => {
+  const fx = fixture({ grants: [grant('alice', 'work', 'bob', 'read')] });
+  const { ctl, ctx } = await open(fx, R.matrix());
+  const sel = cellOf('bob', 'work');
+  sel.value = 'none';
+  change(sel);
+  type(tid('matrix-filter'), 'carol');
+  fx.dirty.length = 0;
+  ctl.update(ctx);
+  assert.equal(fx.dirty.at(-1), true, 'update() re-arms the guard while a change is pending');
+  tid('changebar-discard').click();
+  assert.equal(tid('changebar').hidden, true);
+  assert.equal(doc.activeElement, tid('matrix-region'));
+  type(tid('matrix-filter'), '');
+  assert.equal(cellOf('bob', 'work').value, 'read');
 });

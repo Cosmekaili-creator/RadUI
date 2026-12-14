@@ -4,7 +4,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createI18n } from '../_i18n-all.mjs';
 import { buildRule, parseRule, sameRule } from '../../../src/js/calendar/rrule.js';
-import { change, choose, fire, type } from '../widgets/_dom.mjs';
+import { change, choose, chooseRadio, fire, type } from '../widgets/_dom.mjs';
 import { createRecurrenceBuilder, followStart, monthlyChoices } from '../../../src/js/views/calendar/recurrence.js';
 import { amountText, createAlarmsEditor, customAlarmText } from '../../../src/js/views/calendar/alarms.js';
 import { createZoneField, openZonePicker, zoneLabel, zoneOptions } from '../../../src/js/views/calendar/tzpicker.js';
@@ -260,11 +260,12 @@ test('Settings calendar section: first weekday, clock, birthdays and the duplica
   const root = doc.createElement('div');
   root.append(section);
   assert.ok(q(root, 'settings-calendar'));
-  for (const id of ['settings-first-weekday', 'settings-24h', 'settings-birthdays', 'settings-bday-hide-duplicates', 'settings-cal-status']) assert.ok(q(root, id), id);
+  for (const id of ['settings-first-weekday', 'settings-24h', 'settings-24h-12', 'settings-birthdays', 'settings-bday-hide-duplicates', 'settings-cal-status']) assert.ok(q(root, id), id);
   assert.equal(q(root, 'settings-birthdays').checked, true);
   assert.equal(q(root, 'settings-bday-hide-duplicates').checked, true);
   choose(q(root, 'settings-first-weekday'), '7');
-  choose(q(root, 'settings-24h'), '12');
+  chooseRadio(q(root, 'settings-24h-12'), doc);
+  assert.equal(q(root, 'settings-24h').getAttribute('data-value'), '12');
   q(root, 'settings-birthdays').checked = false;
   change(q(root, 'settings-birthdays'));
   q(root, 'settings-bday-hide-duplicates').checked = false;
@@ -274,7 +275,7 @@ test('Settings calendar section: first weekday, clock, birthdays and the duplica
   assert.equal(store.get('cal.birthdays'), false);
   assert.equal(store.get('cal.hideDupBirthdays'), false);
   choose(q(root, 'settings-first-weekday'), 'auto');
-  choose(q(root, 'settings-24h'), 'auto');
+  chooseRadio(q(root, 'settings-24h-auto'), doc);
   assert.equal(store.has('cal.firstWeekday'), false);
   assert.equal(store.has('cal.use24h'), false);
   assert.match(q(root, 'settings-cal-status').textContent, /saved on this device/);
@@ -301,4 +302,5 @@ test('Settings without a preference store: the controls are disabled instead of 
   root.append(section);
   assert.equal(q(root, 'settings-first-weekday').disabled, true);
   assert.equal(q(root, 'settings-birthdays').disabled, true);
+  assert.equal(q(root, 'settings-24h-12').disabled, true, 'the clock segments too');
 });

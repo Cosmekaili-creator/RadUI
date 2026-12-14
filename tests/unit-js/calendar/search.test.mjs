@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import test from "node:test";
 import assert from "node:assert/strict";
-import { SEARCH_LIMIT, occurrenceText, searchOccurrences } from "../../../src/js/calendar/search.js";
+import { MIN_SEARCH_CHARS, SEARCH_LIMIT, occurrenceText, searchOccurrences, searchQueryState } from "../../../src/js/calendar/search.js";
 import { openItem } from "../../../src/js/model/item.js";
 import { birthdayOccurrences } from "../../../src/js/calendar/birthdays.js";
 
@@ -31,4 +31,18 @@ test("the result is limited but the total is reported; virtual birthdays are sea
   const b = birthdayOccurrences([{ uid: "u", key: "k", ab: "/a/", fn: "Marie Dupont", bday: { year: 1990, month: 3, day: 18 } }], { from: "2026-03-01", to: "2026-04-01" });
   assert.equal(searchOccurrences(b, "dupont").matches.length, 1);
   assert.equal(occurrenceText(b[0]).summary, "Marie Dupont");
+});
+
+test("a query needs at least two characters: one letter (or only one-letter words) is 'short', not searched", () => {
+  assert.equal(MIN_SEARCH_CHARS, 2);
+  assert.equal(searchQueryState(""), "none");
+  assert.equal(searchQueryState("   "), "none");
+  assert.equal(searchQueryState("a"), "short");
+  assert.equal(searchQueryState("  é  "), "short");
+  assert.equal(searchQueryState("a b"), "short", "no word of two characters");
+  assert.equal(searchQueryState("ab"), "ready");
+  assert.equal(searchQueryState("a bc"), "ready");
+  assert.equal(searchQueryState(" lunch "), "ready");
+  assert.equal(searchQueryState("日本"), "ready", "code points, not UTF-16 units");
+  assert.equal(searchQueryState("😀"), "short", "one code point of two UTF-16 units is still one character");
 });

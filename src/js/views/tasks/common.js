@@ -35,10 +35,46 @@ export function readTaskPrefs(prefs, { firstWeekday = 1 } = {}) {
 // ------------------------------------------------------------------ hashes
 
 export const cleanQuery = (o) => Object.fromEntries(Object.entries(o || {}).filter(([, v]) => v !== undefined && v !== null && v !== ''));
-export const tasksHash = ({ filter, sort } = {}) => buildHash('/tasks', cleanQuery({ filter, sort }));
+export const tasksHash = ({ filter, sort, q } = {}) => buildHash('/tasks', cleanQuery({ filter, sort, q }));
 export const taskHash = (key, query) => hashFor('/tasks/:key', { key }, cleanQuery(query));
 export const taskEditHash = (key, query) => hashFor('/tasks/:key/edit', { key }, cleanQuery(query));
 export const newTaskHash = (query) => buildHash('/tasks/new', cleanQuery(query));
+
+/**
+ * What the list on the left of the pane shows, as it rides along in the address of a task, the form and their links: the filter,
+ * the sort and the search text, each only when it is not the default (so a plain address stays plain). `params` is a route's
+ * query as the shell parses it.
+ */
+export function listQuery(params) {
+  const p = params || {};
+  const filter = typeof p.filter === 'string' && p.filter !== 'open' && ['today', 'overdue', 'done', 'all'].includes(p.filter) ? p.filter : '';
+  const sort = p.sort === 'priority' ? 'priority' : '';
+  const q = typeof p.q === 'string' && p.q.trim() ? p.q : '';
+  return cleanQuery({ filter, sort, q });
+}
+
+// ------------------------------------------------------------------ due groups
+
+/** The groups of the list sorted by due date, in the order they appear. */
+export const BUCKETS = Object.freeze(['overdue', 'today', 'week', 'later', 'none']);
+
+/** The last day (ISO) of the week that holds `today`, for a week that starts on `firstWeekday` (1 Monday .. 7 Sunday). */
+export function weekEnd(today, firstWeekday = 1) {
+  const d = new Date(`${today}T00:00:00Z`);
+  const iso = d.getUTCDay() === 0 ? 7 : d.getUTCDay();
+  d.setUTCDate(d.getUTCDate() + (6 - ((iso - firstWeekday + 7) % 7)));
+  return d.toISOString().slice(0, 10);
+}
+
+/** The group of a record: overdue, due today, later this week, later, or no due date. */
+export function bucketOf(rec, { today, weekEnd: end }) {
+  if (rec.overdue) return 'overdue';
+  if (!rec.due) return 'none';
+  const day = rec.due.day;
+  if (day === today) return 'today';
+  if (day < today) return 'overdue';
+  return day <= end ? 'week' : 'later';
+}
 export const newTaskListHash = () => buildHash('/collections/new-calendar', { components: 'VTODO' });
 
 // ------------------------------------------------------------------ text
@@ -148,6 +184,7 @@ export function resolveDeps(deps = {}) {
     doc,
     now: () => Date.now(),
     storage: safeStorage(win),
+    timers: { setTimeout: (fn, ms) => setTimeout(fn, ms), clearTimeout: (id) => clearTimeout(id) },
     isOnline: () => !win || !win.navigator || win.navigator.onLine !== false,
     actionDeps: {},
     ...deps,

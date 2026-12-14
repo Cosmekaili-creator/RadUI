@@ -21,7 +21,7 @@ const all = files.map(read).join('\n');
 const strip = (s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/^\s*\/\/.*$/gm, '');
 
 test('the modules of the screens exist and the registry points at them', async () => {
-  for (const f of ['screen', 'list', 'detail', 'form', 'groups', 'bookdata', 'common', 'links', 'formfields']) assert.ok(files.includes(`${f}.js`), f);
+  for (const f of ['screen', 'list', 'detail', 'head', 'form', 'groups', 'bookdata', 'common', 'links', 'formfields']) assert.ok(files.includes(`${f}.js`), f);
   const { SCREENS } = await import('../../../src/js/screens.js');
   assert.equal(SCREENS.contacts.module, './views/contacts/screen.js');
   assert.equal(SCREENS['contact-form'].module, './views/contacts/form.js');
@@ -133,9 +133,10 @@ test('contacts.css: design tokens only, focus rings and reduced motion untouched
   assert.equal(/#[0-9a-f]{3,8}\b/i.test(css), false, 'hex colour');
   assert.equal(/@import|url\(/i.test(css), false);
   // outline:none only where the focus is shown otherwise (the search box ring) or the element takes programmatic focus only (headings)
-  const allowed = ['.searchbox .input:focus-visible', '.cdetail__name', '.clist__letter'];
+  const allowed = ['.pane-head__title', '.chero__name', '.clist__letter'];
   for (const m of css.matchAll(/([^{}]+)\{([^}]*outline:\s*none[^}]*)\}/g)) assert.ok(allowed.includes(m[1].trim()), `outline removed on ${m[1].trim()}`);
-  assert.match(css, /@media \(min-width: 900px\)/);
+  assert.match(css, /@media \(max-width: 899px\)/, 'the phone layout');
+  assert.match(css, /@media \(min-width: 1600px\)/, 'two columns from 1600 px');
   for (const decl of css.matchAll(/(?:^|[;{\s])(?:color|background|border-color)\s*:\s*([^;}]+)/g)) assert.match(decl[1], /var\(--|transparent|inherit|none|rgb\(128 128 128/, decl[0]);
 });
 

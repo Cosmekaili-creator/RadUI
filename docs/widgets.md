@@ -53,6 +53,12 @@ All return a Promise; the controller of the opened dialog is on `promise.dialog`
   (SPECS 10b-4); with `ackLabel` the confirm stays disabled until the box is ticked. Defaults: `dialog-once`,
   `dialog-once-confirm`, `dialog-once-ack`. `hasBlockingDialog` and `guardDialog` are re-exported from `ui.js`.
 
+**Dialog anatomy** (`openDialog` in `ui.js`, redesign R5): `span.grabber` (phones), `div.dialog__head` (optional `titleIcon`, `h2.dialog__title`, the close button `dialog-x` when the dialog is dismissible and `configureDialogs({icon, closeLabel})` was called by the app), `div.dialog__body` (scrolls) and `div.dialog__actions` (the footer; absent without actions). An action with `align: 'start'` is pushed to the start of the footer (the "More options" toggle style). Danger confirmations (`confirmDialog({danger: true})`, `typedConfirmDialog`) draw a danger icon in the head and a SOLID `.btn--danger` confirm button (the outlined `.btn--danger` stays for inline use). Under 900 px the dialog is a bottom sheet (full width, 92dvh at most, safe-area padding, equal-width footer buttons).
+
+## Load states (`loadstate.js`)
+
+`bindLoadState({root, header, getView, isOnline, skeleton, listEl, showSkeleton})` keeps `data-load` and `data-fresh` of a screen root, the header's progress line (`header.setFresh`), the skeleton's `hidden` and the list's `aria-busy` in step with the data layer's view; it writes only what changed. `refreshNote(text, {testid, hidden})` is the sub-line "spinner + text" ("Updating..."). `listSkeleton({label, testid, forName, rows})` builds the 60 px skeleton rows of the admin lists (`collections-loading`, `users-loading`). The calendar shows `calendar-skeleton` over the grid during a first load (`calendar-loading` stays the per-calendar marker of the panel). All motion stops under `prefers-reduced-motion`.
+
 ## Avatar and names (`avatar.js`)
 
 `createAvatar({name, uid, size: 'sm'|'md'|'lg'|'xl', photo: {mime, base64}, decorative, noNameLabel, testid})`:

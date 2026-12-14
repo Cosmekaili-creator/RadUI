@@ -97,6 +97,7 @@ test('the screen exposes its test ids, a persistent status line and the account 
   assert.match(one(root, 'settings-status').textContent, /Signed in as alice \(administrator\)/);
   assert.equal(one(root, 'settings-account-login').textContent, 'alice');
   assert.equal(one(root, 'settings-account-name').textContent, 'Alice A.');
+  assert.equal(one(root, 'settings-account-ownspace').textContent, 'Yes');
   assert.equal(one(root, 'settings-account-type').textContent, 'Person');
   assert.equal(one(root, 'settings-account-admin').textContent, 'Yes');
   assert.equal(one(root, 'settings-diagnostics-link').getAttribute('href'), '#/debug');
@@ -262,7 +263,8 @@ test('dispose stops the late `me` answer from touching the page', async () => {
   const { ctl, root } = setup();
   ctl.dispose();
   await flush();
-  assert.equal(one(root, 'settings-account-name').textContent, '');
+  assert.equal(one(root, 'settings-account-name').textContent, 'alice', 'the name stays the login it started with');
+  assert.equal(one(root, 'settings-account-type').textContent, '');
 });
 
 // ------------------------------------------------------------------ prefs
@@ -350,4 +352,164 @@ test('About: shows "development build" when buildInfo is missing or rejects; a n
   const { root } = setup({ appExtra: { sourceUrl: 'http://example.invalid/x' } });
   await flush();
   assert.equal(one(root, 'about-source-link'), null);
+});
+
+test('This device: with a local copy the screen explains it and offers "clear"; the click clears it and says so', async () => {
+  const calls = { clear: 0 };
+  const { root, app } = setup({ appExtra: { cache: { expected: () => true, turnedOff: () => false, clear: async () => void (calls.clear += 1) } } });
+  await flush();
+  assert.match(one(root, 'settings-cache-text').textContent, /copy of your calendars, tasks and contacts is kept in this browser/);
+  assert.equal(one(root, 'settings-cache-none'), null);
+  const btn = one(root, 'btn-cache-clear');
+  assert.equal(btn.textContent, 'Clear data stored on this device');
+  fire(btn, 'click');
+  await flush();
+  assert.equal(calls.clear, 1);
+  assert.equal(btn.disabled, true);
+  assert.match(app.feedback.status.text, /data stored on this device was cleared/);
+});
+
+test('This device: without a local copy ("Stay signed in" is off) it says nothing is stored and offers no clear button', async () => {
+  const { root } = setup({ appExtra: { cache: { expected: () => false, turnedOff: () => false, clear: async () => {} } } });
+  await flush();
+  assert.match(one(root, 'settings-cache-none').textContent, /Nothing is stored on this device/);
+  assert.equal(one(root, 'btn-cache-clear'), null);
+  const fr = setup({ lang: 'fr', appExtra: { cache: { expected: () => false, turnedOff: () => false, clear: async () => {} } } });
+  await flush();
+  assert.match(one(fr.root, 'settings-cache-none').textContent, /Rien n'est enregistré sur cet appareil/);
+});
+
+test('This device: the decision follows the remembered credential, and a cache that turned itself off says so (EN, FR) and keeps the clear button', async () => {
+  const { root } = setup({ appExtra: { cache: { expected: () => true, turnedOff: () => true, clear: async () => {} } } });
+  await flush();
+  assert.equal(one(root, 'settings-cache-text'), null);
+  assert.equal(one(root, 'settings-cache-none'), null);
+  assert.match(one(root, 'settings-cache-off').textContent, /turned off for now/);
+  assert.ok(one(root, 'btn-cache-clear'));
+  const fr = setup({ lang: 'fr', appExtra: { cache: { expected: () => true, turnedOff: () => true, clear: async () => {} } } });
+  await flush();
+  assert.match(one(fr.root, 'settings-cache-off').textContent, /désactivée pour le moment/);
+});
+
+test('This device: an app without the cache facade (older shell, tests) shows neither', async () => {
+  const { root } = setup();
+  await flush();
+  assert.equal(one(root, 'settings-cache-none'), null);
+  assert.equal(one(root, 'btn-cache-clear'), null);
+});
+
+// ------------------------------------------------------------------ the redesign (R4b): header, cards, appearance, device, session
+
+test('layout: the manage template, a page header whose sub-line is the status, and two stacks of cards', async () => {
+  const { root, ctl } = setup();
+  await flush();
+  assert.equal(ctl.template, 'manage');
+  assert.equal(one(root, 'settings-screen').getAttribute('aria-labelledby'), 'settings-title');
+  assert.ok(one(root, 'page-header'));
+  assert.equal(one(root, 'settings-status').getAttribute('role'), 'status');
+  assert.equal(one(root, 'page-header').querySelector('h1').textContent, 'Settings');
+  const stacks = [...root.querySelectorAll('.stack')];
+  assert.equal(stacks.length, 2);
+  const ids = (el) => [...el.querySelectorAll('section.card')].map((c) => c.getAttribute('data-testid'));
+  assert.deepEqual(ids(stacks[0]), ['settings-account', 'settings-appearance', 'settings-device', 'settings-about']);
+  assert.deepEqual(ids(stacks[1]), ['settings-password', 'settings-calendar', 'settings-session']);
+  for (const card of root.querySelectorAll('section.card')) assert.ok(card.querySelector('.card__title').id, 'each card is labelled by its title');
+});
+
+test('appearance: the theme segments follow app.theme, call app.setTheme, and follow the account menu (and stop at dispose)', async () => {
+  const calls = [];
+  let listener = null;
+  let stopped = 0;
+  const { root, ctl } = setup({ appExtra: { theme: () => 'dark', setTheme: (v) => calls.push(v), onThemeChange: (fn) => ((listener = fn), () => void (stopped += 1)) } });
+  await flush();
+  const seg = one(root, 'settings-theme');
+  assert.equal(seg.getAttribute('data-value'), 'dark');
+  assert.equal(one(root, 'settings-theme-dark').checked, true);
+  chooseRadio(one(root, 'settings-theme-light'), doc);
+  assert.deepEqual(calls, ['light']);
+  assert.equal(seg.getAttribute('data-value'), 'light');
+  listener('auto'); // changed from the account menu
+  assert.equal(seg.getAttribute('data-value'), 'auto');
+  assert.equal(one(root, 'settings-theme-auto').checked, true);
+  assert.deepEqual(calls, ['light'], 'following the menu does not call setTheme again');
+  assert.deepEqual([...seg.querySelectorAll('input')].map((i) => i.getAttribute('data-testid')), ['settings-theme-auto', 'settings-theme-light', 'settings-theme-dark']);
+  ctl.dispose();
+  assert.equal(stopped, 1);
+});
+
+test('appearance: without a theme setter (an older shell) only the language is offered', async () => {
+  const { root } = setup();
+  await flush();
+  assert.equal(one(root, 'settings-theme'), null);
+  assert.ok(one(root, 'settings-language'));
+  assert.equal(one(root, 'settings-language').getAttribute('data-value'), 'en');
+  const fr = setup({ lang: 'fr' });
+  await flush();
+  assert.equal(one(fr.root, 'settings-language').getAttribute('data-value'), 'fr');
+  assert.equal(one(fr.root, 'settings-lang-fr').checked, true);
+});
+
+test('This device: "Stay signed in" is a read-only status of how this device signed in', async () => {
+  for (const [stay, value, text] of [[false, 'off', /Off, this session only/], [true, 'on', /On, chosen at sign-in/]]) {
+    const { root } = setup({ stay });
+    await flush();
+    const chip = one(root, 'settings-stay');
+    assert.equal(chip.getAttribute('data-value'), value);
+    assert.match(chip.textContent, text);
+    assert.equal(chip.tagName.toLowerCase(), 'span', 'a status, not a control');
+  }
+  const fr = setup({ lang: 'fr', stay: true });
+  await flush();
+  assert.match(one(fr.root, 'settings-stay').textContent, /Oui, choisi à la connexion/);
+});
+
+test('Session: a plain sign-out keeps the saved preferences, "forget" clears them; the diagnostics link stays', async () => {
+  const { root, calls, prefs, local } = setup();
+  await flush();
+  prefs.set('tz', 'UTC');
+  fire(one(root, 'settings-sign-out'), 'click');
+  assert.equal(calls.signOut, 1);
+  assert.notEqual(local.getItem(prefKey('alice', 'tz')), null, 'a plain sign-out removes nothing');
+  assert.equal(one(root, 'settings-sign-out').textContent, 'Sign out');
+  assert.equal(one(root, 'settings-session').querySelector('[data-testid="btn-sign-out-forget"]').textContent, 'Sign out and forget this device');
+  assert.equal(one(one(root, 'settings-session'), 'settings-diagnostics-link').getAttribute('href'), '#/debug');
+  assert.match(one(root, 'settings-session').textContent, /removes your sign-in and your saved preferences for this account from this browser/, 'the consequences of "forget" are spelled out next to it');
+});
+
+test('Account: the hero shows the avatar, the display name and the login; the facts are type, administrator and own space', async () => {
+  const { root } = setup({ me: { ...ME_USER, ownSpace: false } });
+  await flush();
+  assert.ok(one(root, 'settings-avatar'));
+  assert.equal(one(root, 'settings-account-name').textContent, 'Bob B.');
+  assert.equal(one(root, 'settings-account-login').textContent, 'bob');
+  assert.equal(one(root, 'settings-account-ownspace').textContent, 'No');
+  assert.equal(one(root, 'settings-account-note').hidden, true);
+});
+
+test('the sources use no obsolete i18n key: every settings.* key is used by the code', async () => {
+  const { readFileSync, readdirSync } = await import('node:fs');
+  const dict = (await import('../../../src/i18n/en.settings.js')).default;
+  const dir = new URL('../../../src/js/', import.meta.url);
+  const walk = (u) => readdirSync(u, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(new URL(`${e.name}/`, u)) : e.name.endsWith('.js') ? [readFileSync(new URL(e.name, u), 'utf8')] : []));
+  const code = walk(dir).join('\n');
+  const dynamic = [/^settings\.language\.(en|fr)$/, /^settings\.password\.err\./, /^settings\.status(\.admin)?$/, /^settings\.cal\.clock\.(auto|24|12)$/]; // built from a value in the code
+  const unused = Object.keys(dict).filter((k) => !code.includes(`'${k}'`) && !code.includes(`"${k}"`) && !dynamic.some((re) => re.test(k)));
+  assert.deepEqual(unused, []);
+});
+
+test('css: settings.css is scoped to the screen, uses tokens only and keeps 44 px targets on touch screens; the diagnostics rules are scoped to .debug', async () => {
+  const { readFileSync } = await import('node:fs');
+  const css = readFileSync(new URL('../../../src/css/settings.css', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.equal(/#[0-9a-fA-F]{3,8}\b|!important/.test(css), false, 'tokens only, no !important');
+  for (const m of css.matchAll(/(^|\})\s*([^{}@]+)\{/g)) {
+    for (const sel of m[2].split(',').map((x) => x.trim()).filter(Boolean)) assert.match(sel, /^\.settings(__\w+)?\b/, `unscoped selector: ${sel}`);
+  }
+  assert.match(css, /@media \(pointer: coarse\)[\s\S]*min-height: var\(--tap\)/);
+  assert.match(css, /@media \(max-width: 899px\)/);
+  const app = readFileSync(new URL('../../../src/css/app.css', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const diag = app.slice(app.indexOf('.debug {'));
+  for (const m of diag.matchAll(/(^|\})\s*([^{}@]+)\{/g)) {
+    for (const sel of m[2].split(',').map((x) => x.trim()).filter(Boolean)) if (!/^(\*|:root)/.test(sel)) assert.match(sel, /^\.debug(__\w+)?\b/, `unscoped diagnostics selector: ${sel}`);
+  }
+  assert.match(app, /@media \(prefers-reduced-motion: reduce\)/);
 });

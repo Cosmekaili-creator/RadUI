@@ -17,6 +17,8 @@ import {
   safeRemove,
   readTheme,
   applyTheme,
+  THEME_COLORS,
+  mountFeedback,
   PREF_THEME,
   isAllowedUrl,
 } from '../../../src/js/ui.js';
@@ -339,4 +341,51 @@ test('theme preference: stored value, fallback to auto, data-theme only for ligh
   assert.equal(root.getAttribute('data-theme'), 'light');
   applyTheme(root, 'auto');
   assert.equal(root.hasAttribute('data-theme'), false);
+});
+
+test('theme-color metas: a forced theme sets both to its colour, auto gives each scheme its own back', () => {
+  const meta = (media) => {
+    const m = new FakeElement('meta');
+    m.setAttribute('name', 'theme-color');
+    m.setAttribute('media', media);
+    m.setAttribute('content', 'x');
+    return m;
+  };
+  const metas = [meta('(prefers-color-scheme: light)'), meta('(prefers-color-scheme: dark)')];
+  const root = new FakeElement('html');
+  root.ownerDocument = { querySelectorAll: (sel) => (sel === 'meta[name="theme-color"]' ? metas : []) };
+  const contents = () => metas.map((m) => m.getAttribute('content'));
+  applyTheme(root, 'dark');
+  assert.deepEqual(contents(), [THEME_COLORS.dark, THEME_COLORS.dark]);
+  applyTheme(root, 'light');
+  assert.deepEqual(contents(), [THEME_COLORS.light, THEME_COLORS.light]);
+  applyTheme(root, 'auto');
+  assert.deepEqual(contents(), [THEME_COLORS.light, THEME_COLORS.dark]);
+  applyTheme(new FakeElement('html'), 'dark'); // a root without a document (other tests) is fine
+});
+
+test('mountFeedback: toasts get an icon and an icon dismiss when the icon helper is passed; same test ids either way', () => {
+  const fb = createFeedback();
+  const statusEl = new FakeElement('div');
+  const alertEl = new FakeElement('div');
+  const t = (k) => k;
+  const names = [];
+  mountFeedback(fb, { statusEl, alertEl, t, icon: (n) => { names.push(n); return new FakeElement('svg'); } });
+  fb.setStatus('Saved', { scope: null });
+  assert.deepEqual(names, ['checkc', 'x']);
+  names.length = 0;
+  fb.setAlert('Broke', { scope: null }); // both slots draw again
+  assert.deepEqual(names, ['checkc', 'x', 'alert', 'x']);
+  const status = statusEl.children[0];
+  assert.equal(status.getAttribute('data-testid'), 'status-message');
+  assert.equal(status.children[1].getAttribute('data-testid'), 'status-text');
+  assert.equal(status.children[2].getAttribute('data-testid'), 'status-dismiss');
+  assert.equal(status.children[2].getAttribute('aria-label'), 'shell.dismiss');
+  // without the helper: text cross, no icon
+  const plainStatus = new FakeElement('div');
+  const fb2 = createFeedback();
+  mountFeedback(fb2, { statusEl: plainStatus, alertEl: new FakeElement('div'), t });
+  fb2.setStatus('Saved', { scope: null });
+  assert.equal(plainStatus.children[0].children.length, 2);
+  assert.equal(plainStatus.children[0].children[1].textContent, '×');
 });

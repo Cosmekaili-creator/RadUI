@@ -5,8 +5,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mount, mountTask } from '../../../src/js/views/tasks/screen.js';
+import { DavError } from '../../../src/js/dav/http.js';
+import { createTaskSource } from '../../../src/js/views/tasks/source.js';
 import { CAL_A, CAL_TASKS, CAL_RO, all, flush, inside, one, rowOf, setup, uidsOf, text } from './tasks-helpers.mjs';
 import { fire } from '../widgets/_dom.mjs';
+import { todoText } from '../tasks/_tasks.mjs';
 
 async function mounted(opts = {}, params = {}) {
   const s = await setup(opts);
@@ -14,6 +17,8 @@ async function mounted(opts = {}, params = {}) {
   s.deps.actionDeps = { ...s.deps.actionDeps, openConflictDialog: async (o) => (s.conflicts.push(o.conflict), { cancelled: true }) };
   s.ctl = mount(s.ctx(params, { name: 'tasks' }), s.deps);
   await flush(40);
+  s.timers.advance(150); // the throttled renders of the first chunks (PARTIAL_RENDER_MS) run on the fake clock
+  await flush(20);
   s.root = s.main.querySelector('[data-testid="tasks-screen"]');
   return s;
 }
@@ -94,18 +99,19 @@ test('stable toggling: a list off removes only its rows (same nodes for the othe
   const today = rowOf(s.main, 'today');
   const before = uidsOf(s.main).length;
   const cb = toggle(s, CAL_A);
-  cb.checked = false;
-  fire(cb, 'change');
+  assert.equal(cb.getAttribute('aria-checked'), 'true');
+  click(cb);
   await flush(20);
+  assert.equal(cb.getAttribute('aria-checked'), 'false', 'the menu item is the checkbox (the same node, kept)');
   assert.deepEqual(uidsOf(s.main), ['today']);
   assert.equal(rowOf(s.main, 'today'), today);
   assert.equal(one(s.main, 'task-list'), listEl);
   assert.deepEqual(s.prefs.get('tasks.hidden'), [CAL_A]);
   assert.equal(text(s.main, 'tasklist-live'), 'List “/alice/cal-a/” hidden, 5 tasks');
   assert.equal(text(s.main, 'tasks-status'), '1 open · 0 overdue · 2 task lists');
-  cb.checked = true;
-  fire(cb, 'change');
+  click(cb);
   await flush(20);
+  assert.equal(cb.getAttribute('aria-checked'), 'true');
   assert.equal(uidsOf(s.main).length, before);
   assert.equal(rowOf(s.main, 'today'), today);
   assert.equal(text(s.main, 'tasklist-live'), 'List “/alice/cal-a/” shown, 5 tasks');
@@ -117,8 +123,8 @@ test('a list that is switched off at the start is not fetched until it is switch
   assert.deepEqual(uidsOf(s.main), ['over', 'rep', 'parent', 'child', 'orphan']);
   assert.equal(s.calendars.isEnabled(CAL_TASKS), false);
   const cb = toggle(s, CAL_TASKS);
-  cb.checked = true;
-  fire(cb, 'change');
+  assert.equal(cb.getAttribute('aria-checked'), 'false');
+  click(cb);
   await flush(30);
   assert.equal(s.calendars.isEnabled(CAL_TASKS), true);
   assert.deepEqual(uidsOf(s.main).includes('today'), true);
@@ -347,5 +353,142 @@ test('focus: a completed row that leaves the list hands the focus to the row now
   assert.equal(after.getAttribute('data-testid'), 'task-complete');
   assert.equal(after.closest ? after.closest('[data-testid="task-row"]') : null, after.closest ? rowOf(s.main, 'today') : null);
   assert.match(inside(rowOf(s.main, 'today'), 'task-priority').textContent, /High priority/);
+  s.ctl.dispose();
+});
+
+// ------------------------------------------------------------------ per-list readiness, the VTODO probe, load state (M1)
+
+/** A store context whose lists do not declare their components (as a server that omits supported-calendar-component-set). */
+const undeclared = (s) => ({ ...s.storeCtx, access: Object.assign(Object.create(s.storeCtx.access), { calendars: () => s.storeCtx.access.calendars().map((c) => ({ ...c, components: [] })) }) });
+const deferred = () => {
+  let resolve;
+  const promise = new Promise((r) => (resolve = r));
+  return { promise, resolve };
+};
+
+test('each list renders as soon as ITS first result is in; the other list is still loading and the screen is already usable', async () => {
+  const s = await setup();
+  const gate = deferred();
+  const orig = s.env.server.client.calendarMultiget;
+  s.env.server.client.calendarMultiget = async (href, hrefs, opts) => {
+    if (href === CAL_TASKS) await gate.promise;
+    return orig(href, hrefs, opts);
+  };
+  s.conflicts = [];
+  s.ctl = mount(s.ctx({}, { name: 'tasks' }), s.deps);
+  await flush(40);
+  s.timers.advance(150);
+  await flush(20);
+  s.root = s.main.querySelector('[data-testid="tasks-screen"]');
+  assert.ok(rowOf(s.main, 'over'), 'a task of the finished list is shown');
+  assert.equal(rowOf(s.main, 'today'), null, 'the slow list has nothing yet');
+  const loadingMarks = all(s.main, 'tasklist-loading').filter((n) => n.hidden === false);
+  assert.equal(loadingMarks.length, 1, 'only the slow list says it is loading');
+  assert.notEqual(text(s.main, 'tasks-status'), 'Loading tasks…', 'counts are shown, not the loading text');
+  assert.equal(s.root.getAttribute('data-state'), 'ready');
+  gate.resolve();
+  await flush(60);
+  s.timers.advance(150);
+  await flush(20);
+  assert.ok(rowOf(s.main, 'today'));
+  assert.equal(all(s.main, 'tasklist-loading').filter((n) => n.hidden === false).length, 0);
+  s.ctl.dispose();
+});
+
+test('a list that does not declare its components is probed for VTODOs first; a probe that finds nothing is ready before the full sync ends', async () => {
+  const s = await setup({ items: {} });
+  const server = s.env.server;
+  const gate = deferred();
+  const origSync = server.client.syncCollection;
+  server.client.syncCollection = async (href, token) => {
+    if (href === CAL_A) await gate.promise;
+    return origSync(href, token);
+  };
+  const source = createTaskSource({ storeCtx: undeclared(s) });
+  const res = await Promise.race([source.load(CAL_A), new Promise((r) => setTimeout(() => r('stuck'), 500))]);
+  assert.notEqual(res, 'stuck', 'ready without waiting for the full sync');
+  assert.deepEqual([res.ok, res.probed], [true, true]);
+  assert.equal(server.callsOf('QUERY').length, 1);
+  assert.equal(source.isLoaded(CAL_A), true);
+  assert.equal(s.calendars.store(CAL_A).complete, false, 'the full sync is still running in the background');
+  gate.resolve();
+  await flush(30);
+  assert.equal(s.calendars.store(CAL_A).complete, true);
+  source.dispose();
+});
+
+test('a probe that is refused (403) falls back to the ordinary full sync', async () => {
+  const s = await setup();
+  s.env.server.client.calendarQuery = async () => {
+    throw new DavError('forbidden', { status: 403 });
+  };
+  const source = createTaskSource({ storeCtx: undeclared(s) });
+  const res = await source.load(CAL_A);
+  assert.equal(res.ok, true);
+  assert.equal(res.probed, undefined);
+  assert.equal(s.calendars.store(CAL_A).complete, true);
+  assert.ok(source.records({ tz: 'Europe/Paris', now: Date.parse('2026-06-03T10:00:00Z') }).records.length > 0);
+  source.dispose();
+});
+
+test('resolve: a task created elsewhere after the list was loaded is found by one sync; a really unknown key stays "notfound"', async () => {
+  const s = await setup();
+  const source = createTaskSource({ storeCtx: s.storeCtx });
+  await source.load(CAL_A);
+  const again = createTaskSource({ storeCtx: s.storeCtx });
+  await again.load(CAL_A); // the list is resident now: loads answer from memory
+  s.env.server.put(`${CAL_A}fresh.ics`, todoText('fresh@example.org', 'Made elsewhere'));
+  const hit = await again.resolve({ key: 'fresh@example.org', list: CAL_A });
+  assert.equal(hit.state, 'ok');
+  assert.equal(hit.item.uid, 'fresh@example.org');
+  assert.equal((await again.resolve({ key: 'nope@example.org', list: CAL_A })).state, 'notfound');
+  source.dispose();
+  again.dispose();
+});
+
+test('a list that declares VTODO is never probed; a warm list is not downloaded again', async () => {
+  const s = await setup();
+  const source = createTaskSource({ storeCtx: s.storeCtx });
+  await source.load(CAL_A);
+  assert.equal(s.env.server.callsOf('QUERY').length, 0);
+  const gets = s.env.server.callsOf('MULTIGET').length;
+  source.dispose();
+  const again = createTaskSource({ storeCtx: s.storeCtx });
+  const r = await again.load(CAL_A);
+  assert.equal(r.cached, true);
+  assert.equal(s.env.server.callsOf('MULTIGET').length, gets);
+  again.dispose();
+});
+
+test('two loads of one cold list at once acquire it once: disposing the source stops its polling', async () => {
+  const s = await setup({ items: {} });
+  const source = createTaskSource({ storeCtx: undeclared(s) });
+  const [a, b] = await Promise.all([source.load(CAL_A), source.load(CAL_A)]);
+  assert.equal(a.ok && b.ok, true);
+  assert.equal(s.env.server.callsOf('QUERY').length, 1, 'one probe');
+  source.dispose();
+  assert.equal(s.calendars.isActive(CAL_A), false, 'one release was enough');
+});
+
+test('a list whose store was forgotten loads again with a new store instead of answering from the dead one', async () => {
+  const s = await setup();
+  const source = createTaskSource({ storeCtx: s.storeCtx });
+  await source.load(CAL_A);
+  const old = s.calendars.store(CAL_A);
+  s.calendars.forget(CAL_A);
+  assert.equal(s.calendars.store(CAL_A), null);
+  const r = await source.load(CAL_A);
+  assert.equal(r.ok, true);
+  const fresh = s.calendars.store(CAL_A);
+  assert.ok(fresh && fresh !== old, 'a new resident store');
+  assert.equal(fresh.complete, true);
+  assert.equal(s.calendars.isActive(CAL_A), true);
+  source.dispose();
+});
+
+test('the tasks screen root carries data-load and data-fresh', async () => {
+  const s = await mounted();
+  assert.equal(s.root.getAttribute('data-load'), 'ready');
+  assert.equal(s.root.getAttribute('data-fresh'), 'fresh');
   s.ctl.dispose();
 });

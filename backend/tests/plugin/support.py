@@ -163,7 +163,7 @@ def standard_sections(token, grants=(), users=("alice", "bob")):
         secs.append(Section("u-%s-own" % u, "^%s$" % u,
                             "^%s/[^/]+$" % u, "rwDO"))
     for i, (grantee, owner, coll, letters) in enumerate(grants, 1):
-        secs.append(Section("gr-%04d" % i, "^%s$" % grantee,
+        secs.append(Section("s%04d-grant-%s" % (i, grantee), "^%s$" % grantee,
                             "^%s/%s$" % (owner, coll), letters))
     secs.append(Section("zzz-deny", ".*", ".*", ""))
     return secs
@@ -382,6 +382,18 @@ class Instance:
             time.sleep(0.005)
         return None
 
+    def seed_calendar(self, owner, name):
+        """Create a calendar directly in the storage folder (before the
+        server starts). Needed when the rights file already holds grants for
+        the path: the plugin refuses MKCALENDAR over grants of a missing
+        collection (orphan-grant guard)."""
+        import json
+        folder = os.path.join(self.dir, "collections", "collection-root",
+                              owner, name)
+        os.makedirs(folder, exist_ok=True)
+        with open(os.path.join(folder, ".Radicale.props"), "w") as fh:
+            json.dump({"tag": "VCALENDAR"}, fh)
+
     def make_calendar(self, owner, name):
         return self.req("MKCALENDAR", "/%s/%s/" % (owner, name), owner,
                         MKCALENDAR, XML_HDR)
@@ -410,12 +422,10 @@ class Instance:
         collections. Returns the first token."""
         data, token = good_rights(generation, grants)
         self.atomic_write(self.rights_path, data)
+        for c in collections:
+            self.seed_calendar("alice", c)
         if not self.start():
             raise RuntimeError("Radicale did not start:\n" + self.log())
-        for c in collections:
-            r = self.make_calendar("alice", c)
-            if r.status != 201:
-                raise RuntimeError("MKCALENDAR %s -> %d" % (c, r.status))
         return token
 
 

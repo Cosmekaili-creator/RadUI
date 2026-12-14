@@ -65,6 +65,14 @@ clean: throwaway-down
 	rm -f src/sw-manifest.js
 	rm -rf dist
 
+.PHONY: bench
+
+# Performance bench of the data layer (not part of `make test`): a live-like throwaway Radicale with 2,000-item
+# calendars and node tools/bench/bench.mjs, all inside ONE memory-capped scope. Extra arguments: BENCH_ARGS="--label x --json f".
+BENCH_ARGS ?=
+bench:
+	$(CAP) timeout 600 env HOME="$$HOME" PATH="$$PATH" RADICALE_BIN="$(RADICALE_BIN)" RADUI_THROWAWAY_DIR="$(RADUI_THROWAWAY_DIR)" RADUI_RADICALE_PORT="$(RADUI_RADICALE_PORT)" tools/bench/run.sh $(BENCH_ARGS)
+
 .PHONY: test-roundtrip test-roundtrip-offline
 
 # Round-trip corpus harness (starts and stops its own throwaway Radicale on a port of 15300-15309).
@@ -89,11 +97,13 @@ test-security:
 E2E_SUITE ?=
 # E2E_WWW_FROM=dist serves the built tree (run `make dist` first); default: src
 E2E_WWW_FROM ?=
+# E2E_CPU_THROTTLE=4 slows every page's CPU 4x through CDP (a mid-range phone stand-in); timing checks then print as INFO only
+E2E_CPU_THROTTLE ?=
 
 test-e2e:
 	$(CAP) timeout 600 env HOME="$$HOME" PATH="$$PATH" RADICALE_BIN="$(RADICALE_BIN)" NGINX_BIN="$(NGINX_BIN)" \
 	  RADUI_PW_DIR="$(RADUI_PW_DIR)" PLAYWRIGHT_BROWSERS_PATH="$(PLAYWRIGHT_BROWSERS_PATH)" \
-	  $(PYTHON) tests/e2e/run.py $(if $(E2E_SUITE),--suite=$(E2E_SUITE)) $(if $(E2E_WWW_FROM),--www-from=$(E2E_WWW_FROM))
+	  $(PYTHON) tests/e2e/run.py $(if $(E2E_SUITE),--suite=$(E2E_SUITE)) $(if $(E2E_WWW_FROM),--www-from=$(E2E_WWW_FROM)) $(if $(E2E_CPU_THROTTLE),--cpu-throttle=$(E2E_CPU_THROTTLE))
 
 # Rendered deploy templates on an unprivileged nginx, and the fail2ban filter tests.
 test-deploy:

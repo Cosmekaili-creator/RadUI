@@ -58,8 +58,22 @@ function fakeServer({ kind = 'calendar', sync = true, ctag = true } = {}) {
       s.gate('list');
       return [...s.items].map(([href, v]) => ({ href, etag: v.etag }));
     },
-    async multiget(_href, hrefs) {
+    async multiget(_href, hrefs, opts) {
       s.gate('multiget');
+      if (opts && opts.onChunk) {
+        // answer in chunks of two, like a chunking client
+        const items = [];
+        const missing = [];
+        for (let i = 0; i < hrefs.length; i += 2) {
+          const got = [];
+          const gone = [];
+          for (const h of hrefs.slice(i, i + 2)) (s.items.has(h) ? got.push({ href: h, etag: s.items.get(h).etag, text: s.items.get(h).text }) : gone.push(h));
+          items.push(...got);
+          missing.push(...gone);
+          opts.onChunk({ items: got, missing: gone, done: Math.min(i + 2, hrefs.length), total: hrefs.length });
+        }
+        return { items, missing };
+      }
       s.calls.push(...hrefs.map((h) => 'get:' + h));
       const items = [];
       const missing = [];
@@ -337,4 +351,26 @@ test('no timers or scheduling inside the sync and discovery modules', () => {
     const src = readFileSync(new URL('../../../src/js/dav/' + f, import.meta.url), 'utf8');
     assert.ok(!/setTimeout|setInterval|requestAnimationFrame|queueMicrotask/.test(src), f);
   }
+});
+
+test('onItems receives every chunk with running progress; the result still holds everything and the token is only in the returned state', async () => {
+  const srv = fakeServer();
+  for (const n of ['a', 'b', 'c', 'd', 'e']) srv.put(n + '.ics');
+  const st = createSyncState({ href: HREF, kind: 'calendar' });
+  const seen = [];
+  const r = await syncStep(srv, st, { onItems: (items, missing, p) => seen.push([items.length, missing.length, p.received, p.total]) });
+  assert.deepEqual(seen, [[2, 0, 2, 5], [2, 0, 4, 5], [1, 0, 5, 5]]);
+  assert.equal(r.upserted.length, 5);
+  assert.equal(r.state.token, 't5');
+  assert.equal(st.token, null);
+});
+
+test('without onItems the client multiget is called without a chunk callback (no behaviour change)', async () => {
+  const srv = fakeServer();
+  srv.put('a.ics');
+  let opts = 'unset';
+  const orig = srv.calendarMultiget;
+  srv.calendarMultiget = (h, hrefs, o) => ((opts = o), orig(h, hrefs, o));
+  await syncStep(srv, createSyncState({ href: HREF, kind: 'calendar' }));
+  assert.equal(opts, undefined);
 });

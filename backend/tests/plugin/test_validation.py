@@ -79,9 +79,9 @@ class ValidatorRuntime(unittest.TestCase):
         # through would give him cal-aa instead
         data, cls.token = good_rights(1, [("bob", "alice", "cal-bb", "rw")])
         cls.inst.atomic_write(cls.inst.rights_path, data)
-        assert cls.inst.start(), cls.inst.log()
         for c in ("cal-aa", "cal-bb"):
-            assert cls.inst.make_calendar("alice", c).status == 201
+            cls.inst.seed_calendar("alice", c)
+        assert cls.inst.start(), cls.inst.log()
 
     @classmethod
     def tearDownClass(cls):

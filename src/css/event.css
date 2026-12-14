@@ -3,23 +3,96 @@
    Design tokens only (tokens.css); mobile first, wider layouts from 900 px; light and dark come from the tokens.
    No inline styles. State is never colour alone: errors carry text, a DST gap carries a sentence. */
 
-.eform { display: grid; gap: var(--s4); min-width: 0; max-width: 46rem; }
+/* The event form is a centred card page (the overlay over the agenda comes later): head (title), the fields, a footer with the
+   "More options" toggle at the left and Cancel and Save at the right. From the dialog of the design: a big title field, two-column
+   grids, one "When" row (date, time, to, time, date), a zone line, folded extras. */
+.eform { display: grid; gap: 0; min-width: 0; max-width: 640px; margin-inline: auto; background: var(--raised); border: 1px solid var(--line); border-radius: var(--r-lg); box-shadow: var(--e2); }
+.eform > .page-title { padding: var(--s5) var(--s6) var(--s2); font-size: var(--fs-20); font-weight: 650; }
 .eform__body { min-width: 0; }
 .eform .form, .eform .form__fields { display: grid; gap: var(--s4); min-width: 0; margin: 0; padding: 0; border: 0; }
-.eform .state { display: grid; gap: var(--s3); justify-items: start; padding: var(--s5) 0; }
-.eform .state__title { font-size: var(--fs-lg); font-weight: 650; }
+.eform .form { gap: 0; }
+.eform .form__fields { padding: var(--s2) var(--s6) var(--s5); align-content: start; }
+.eform .form__errors { margin: 0 var(--s6) var(--s3); }
+.eform .form__actions { display: flex; align-items: center; gap: var(--s2); padding: var(--s4) var(--s6); border-top: 1px solid var(--line); justify-content: flex-end; }
+.eform .form__actions .is-start { margin-inline-end: auto; }
+.eform__more-toggle .icon { transition: rotate .15s; }
+.eform__more-toggle[aria-expanded="true"] .icon { rotate: 180deg; }
+.eform .state { display: grid; gap: var(--s3); justify-items: start; padding: var(--s5) var(--s6); }
+.eform .state__title { font-size: var(--fs-16); font-weight: 650; }
 .eform .state__actions { display: flex; flex-wrap: wrap; gap: var(--s2); }
 .eform .muted { color: var(--ink-2); }
-.eform .meta-line { font-size: var(--fs-sm); color: var(--ink-3); }
-.eform__calname { min-height: var(--tap); display: flex; align-items: center; margin: 0; font-weight: 600; }
+.eform .meta-line { font-size: var(--fs-13); color: var(--ink-3); }
+.eform__calname { min-height: var(--h); display: flex; align-items: center; margin: 0; font-weight: 600; }
+.eform__grid { display: grid; gap: var(--s4); grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: start; }
+.eform__grid > * { min-width: 0; }
+.eform__rec:has(.rec__details:not([hidden])) { grid-column: 1 / -1; }
+.eform__rec .rec { padding: 0; border: 0; gap: var(--s2); }
+.eform__rec .rec > legend { padding: 0; }
+.eform__rec .rec > .field > .field__label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.eform__rec .rec:has(.rec__details[hidden]) .rec__summary { display: none; }
+.eform__rec .rec__details { padding: var(--s3); border: 1px solid var(--line); border-radius: var(--r-md); }
+.eform__alarms .alarms > legend { padding: 0; }
+.eform__rec:has(.rec__details:not([hidden])) + .eform__alarms { grid-column: 1 / -1; }
+.eform .form__grid { gap: var(--s4); }
+.eform .field--title .field__label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.eform .field--title .input { min-height: 48px; background: var(--surface-2); font-size: var(--fs-20); font-weight: 650; }
+.eform__switch { display: flex; align-items: center; gap: var(--s3); min-height: var(--h); }
+.eform__switch-state { color: var(--ink-2); font-size: var(--fs-14); }
+.eform__more { display: grid; gap: var(--s4); min-width: 0; }
+.eform__more[hidden] { display: none; }
 
 /* ---------- when ---------- */
-.eform__when { display: grid; gap: var(--s3); min-width: 0; margin: 0; padding: var(--s3); border: 1px solid var(--line); border-radius: var(--r-md); }
-.eform__when-row { display: grid; gap: var(--s3); grid-template-columns: minmax(0, 1fr); min-width: 0; }
-.eform__preview { margin: 0; padding: var(--s2) var(--s3); border-radius: var(--r-md); background: var(--sunken); color: var(--ink-2); font-size: var(--fs-sm); overflow-wrap: anywhere; min-height: calc(var(--fs-sm) * 2); }
+.eform__when { display: grid; gap: var(--s2); min-width: 0; margin: 0; padding: 0; border: 0; }
+.eform__when-row { display: grid; gap: var(--s2); grid-template-columns: minmax(0, 1.6fr) minmax(0, 1fr) auto minmax(0, 1fr) minmax(0, 1.6fr); align-items: start; min-width: 0; }
+.eform__when[data-allday="true"] .eform__when-row { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); }
+.eform__when-row > * { min-width: 0; }
+.eform__when-row .field__label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.eform__when-row .field__hint { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.eform__when-row .datefield__row { flex-wrap: nowrap; }
+.eform__when-row .datefield__pick { width: var(--h); min-height: var(--h); }
+.eform__when-row .datefield__error:not([data-visible="true"]) { display: none; }
+.eform__when-row .timefield__error:empty, .eform__when-row .field__error[hidden] { display: none; }
+.eform__to { align-self: center; padding-top: 2px; color: var(--ink-3); }
+.eform__zone { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s2); margin: 0; font-size: var(--fs-13); color: var(--ink-3); }
+.eform__zone .linklike { color: var(--accent-text); min-height: 0; padding: 0; font-size: inherit; text-decoration: underline; }
+@media (pointer: coarse) { .eform__zone .linklike { min-height: var(--tap); padding-inline: var(--s2); } }
+.eform__when > legend { padding: 0; }
+.eform__zones { display: grid; gap: var(--s3); grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.eform__zones[hidden] { display: none; }
+.eform__preview { margin: 0; padding: var(--s2) var(--s3); border-radius: var(--r-md); background: var(--sunken); color: var(--ink-2); font-size: var(--fs-13); overflow-wrap: anywhere; min-height: calc(var(--fs-13) * 2); }
 .eform__preview[data-gap="true"] { background: var(--warn-soft); color: var(--warn); }
-.zone-btn { justify-content: flex-start; text-align: left; width: 100%; min-height: var(--tap); overflow-wrap: anywhere; }
-.eform .field[hidden], .eform .datefield[hidden], .eform .timefield[hidden] { display: none; }
+.zone-btn { justify-content: flex-start; text-align: left; width: 100%; min-height: var(--h); overflow-wrap: anywhere; }
+.eform .field[hidden], .eform .datefield[hidden], .eform .timefield[hidden], .eform__to[hidden], .eform__zone[hidden] { display: none; }
+/* ---------- the form in a dialog over the calendar (R6, views/calendar/overlay.js) ----------
+   A native modal <dialog> (inert page behind, ::backdrop scrim) that holds the same .eform: the dialog is the surface (radius 16, --e3),
+   the form inside loses its own card. The head (title, X) and the footer stay in place, the fields in between scroll. */
+.ovl { width: min(640px, calc(100vw - 2 * var(--s4))); max-height: calc(100dvh - 2 * var(--s6)); padding: 0; overflow: hidden; border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--raised); color: var(--ink); box-shadow: var(--e3); }
+.ovl::backdrop { background: var(--scrim); }
+.ovl[open] { display: flex; flex-direction: column; }
+.ovl__card { position: relative; display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; min-width: 0; }
+.ovl__slot { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; min-width: 0; }
+.ovl__slot[hidden] { display: none; }
+.ovl__x { position: absolute; z-index: 1; top: var(--s4); inset-inline-end: var(--s4); }
+.ovl .eform { flex: 1 1 auto; min-height: 0; max-width: none; margin: 0; border: 0; border-radius: 0; background: transparent; box-shadow: none; }
+.ovl .eform > .page-title { flex: none; padding-inline-end: calc(var(--s4) + var(--h) + var(--s2)); }
+.ovl .eform__body { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+.ovl .eform .form { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+.ovl .eform .form__fields { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.ovl .eform .form__errors, .ovl .eform .form__actions { flex: none; }
+@media (max-width: 899px) {
+  .eform { border-radius: var(--r-lg); box-shadow: none; }
+  .eform > .page-title { padding: var(--s4) var(--s4) var(--s2); }
+  .eform .form__fields { padding: var(--s2) var(--s4) var(--s4); }
+  .eform .form__errors { margin: 0 var(--s4) var(--s3); }
+  .eform .form__actions { padding: var(--s3) var(--s4); flex-wrap: wrap; }
+  .eform .form__actions .is-start { flex: 1 1 100%; margin-inline-end: 0; order: -1; justify-content: flex-start; }
+  .eform .form__actions .btn:not(.is-start) { flex: 1 1 0; min-height: var(--h-lg); }
+  .eform__grid, .eform__zones { grid-template-columns: minmax(0, 1fr); }
+  .eform__when-row { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); }
+  .eform__when-row > :nth-child(1), .eform__when-row > :nth-child(5) { grid-column: 1 / -1; }
+  .eform__when[data-allday="true"] .eform__when-row { grid-template-columns: minmax(0, 1fr); }
+  .eform__when[data-allday="true"] .eform__when-row .eform__to { display: none; }
+}
 
 /* ---------- recurrence builder ---------- */
 .rec { display: grid; gap: var(--s3); min-width: 0; margin: 0; padding: var(--s3); border: 1px solid var(--line); border-radius: var(--r-md); }
@@ -60,13 +133,10 @@
 
 /* ---------- dialogs ---------- */
 .dialog--scope .dialog__actions { flex-direction: column; align-items: stretch; }
-.dialog--scope .btn { height: auto; justify-content: flex-start; text-align: left; padding-top: var(--s2); padding-bottom: var(--s2); }
+.dialog--scope .btn { height: auto; min-height: 56px; justify-content: flex-start; text-align: left; padding-top: var(--s2); padding-bottom: var(--s2); }
 .scope__choice { display: grid; gap: 2px; }
 .scope__head { font-weight: 650; }
 .scope__help { font-size: var(--fs-sm); font-weight: 400; opacity: 0.85; }
 .exc-list { list-style: disc; padding-left: 1.2em; display: grid; gap: var(--s1); margin: 0; }
 .dialog--picker .picker__sub { color: var(--ink-3); }
 
-@media (min-width: 640px) {
-  .eform__when-row { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr) minmax(0, 1.4fr); align-items: start; }
-}

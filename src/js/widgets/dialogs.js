@@ -9,6 +9,10 @@
 import { h, openDialog, writeGate } from '../ui.js';
 import { isolate } from './avatar.js';
 import { identityT, uniqueId } from './fieldkit.js';
+import { icon } from './icons.js';
+
+/** The red alert disc before the title of a destructive confirmation. */
+const dangerIcon = () => h('span', { class: 'dialog__head-ic' }, icon('alert'));
 
 // The non-dismissible machinery lives in ui.js; it is re-exported so callers import dialogs from one place.
 export { hasBlockingDialog, guardDialog } from '../ui.js';
@@ -44,6 +48,7 @@ export function confirmDialog({ title, message, confirmLabel, cancelLabel, dange
     ctrl = openDialog({
       testid,
       title,
+      titleIcon: danger ? dangerIcon() : null,
       description: message,
       body,
       focus: focus || (danger ? 'cancel' : confirmTestid),
@@ -100,6 +105,7 @@ export function typedConfirmDialog({ title, message, expected, label, confirmLab
     ctrl = openDialog({
       testid,
       title,
+      titleIcon: dangerIcon(),
       description: message,
       body: [...body, field],
       focus: input,

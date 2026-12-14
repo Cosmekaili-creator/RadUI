@@ -133,7 +133,7 @@ test('multiget: hrefs outside the collection are refused, duplicates collapse, c
   }
   assert.equal(fetchImpl.calls.length, 0);
   const chunks = [];
-  const c = setup((call) => { chunks.push((call.body.match(/<D:href>/g) || []).length); return { status: 207, body: '<multistatus xmlns="DAV:"/>' }; }, { multigetChunk: 2 });
+  const c = setup((call) => { chunks.push((call.body.match(/<D:href>/g) || []).length); return { status: 207, body: '<multistatus xmlns="DAV:"/>' }; }, { multigetFirst: 2, multigetChunk: 2 });
   const r = await c.client.calendarMultiget('/alice/work/', ['/alice/work/1.ics', '/alice/work/2.ics', '/alice/work/3.ics', '/alice/work/3.ics']);
   assert.deepEqual(chunks, [2, 1]);
   assert.deepEqual(r.missing.sort(), ['/alice/work/1.ics', '/alice/work/2.ics', '/alice/work/3.ics']);
@@ -373,4 +373,145 @@ test('parseMultistatus and childHref', () => {
   assert.equal(childHref('/alice/', 'My Cal +é @~x', { collection: true }), '/alice/My%20Cal%20%2B%C3%A9%20%40~x/');
   assert.equal(childHref('/alice', 'e1.ics'), '/alice/e1.ics');
   for (const bad of ['', '.', '..', 'a/b', 'a\\b']) assert.throws(() => childHref('/alice/', bad), DavError);
+});
+
+// ------------------------------------------------------------------ multiget chunking, progress, limiter (M1)
+
+const DAVNS = 'xmlns="DAV:" xmlns:C="urn:ietf:params:xml:ns:caldav"';
+/** A multiget answer: every requested href exists, with a tiny event as its calendar-data. */
+function answerAll(call) {
+  const hrefs = [...String(call.body).matchAll(/<D:href>([^<]*)<\/D:href>/g)].map((m) => m[1]);
+  const rs = hrefs.map((h) => `<response><href>${h}</href><propstat><prop><getetag>"e-${h.split('/').pop()}"</getetag><C:calendar-data>${EV.replace(/\n/g, '&#10;')}</C:calendar-data></prop><status>HTTP/1.1 200 OK</status></propstat></response>`);
+  return { status: 207, body: `<multistatus ${DAVNS}>${rs.join('')}</multistatus>` };
+}
+const many = (n, base = '/alice/work/') => Array.from({ length: n }, (_, i) => `${base}e${i}.ics`);
+
+test('planChunks: the first chunk is small, the rest are large; empty list means no chunk', async () => {
+  const { planChunks } = await import('../../../src/js/dav/client.js');
+  assert.deepEqual(planChunks([], 100, 500), []);
+  assert.deepEqual(planChunks(many(3), 100, 500).map((c) => c.length), [3]);
+  assert.deepEqual(planChunks(many(2000), 100, 500).map((c) => c.length), [100, 500, 500, 500, 400]);
+  assert.deepEqual(planChunks(many(5), 2, 2).map((c) => c.length), [2, 2, 1]);
+  // a ramp: the second chunk has its own size (the first big response is parsed by cold code)
+  assert.deepEqual(planChunks(many(2000), 100, 500, 250).map((c) => c.length), [100, 250, 500, 500, 500, 150]);
+  assert.deepEqual(planChunks(many(150), 100, 500, 250).map((c) => c.length), [100, 50]);
+  assert.deepEqual(planChunks(many(100), 100, 500, 250).map((c) => c.length), [100]);
+});
+
+test('multiget defaults: first chunk 100, then 250, then 500, one chunk at a time; onChunk runs in order with running totals', async () => {
+  let inflight = 0;
+  let peak = 0;
+  const sizes = [];
+  const c = setup(async (call) => {
+    inflight++;
+    peak = Math.max(peak, inflight);
+    sizes.push((call.body.match(/<D:href>/g) || []).length);
+    await new Promise((r) => setTimeout(r, 2));
+    inflight--;
+    return answerAll(call);
+  });
+  const seen = [];
+  const r = await c.client.calendarMultiget('/alice/work/', many(1250), { onChunk: (ch) => seen.push([ch.items.length, ch.done, ch.total]) });
+  assert.deepEqual(sizes, [100, 250, 500, 400]);
+  assert.equal(peak, 1, 'default multigetParallel is 1');
+  assert.deepEqual(seen, [[100, 100, 1250], [250, 350, 1250], [500, 850, 1250], [400, 1250, 1250]]);
+  assert.equal(r.items.length, 1250);
+  assert.deepEqual(r.missing, []);
+});
+
+test('multigetParallel is clamped to 1..3 and bounds the chunks in flight', async () => {
+  for (const [asked, expected] of [[0, 1], [2, 2], [9, 3]]) {
+    let inflight = 0;
+    let peak = 0;
+    const c = setup(async (call) => {
+      inflight++;
+      peak = Math.max(peak, inflight);
+      await new Promise((r) => setTimeout(r, 3));
+      inflight--;
+      return answerAll(call);
+    }, { multigetFirst: 2, multigetChunk: 2, multigetParallel: asked });
+    const r = await c.client.calendarMultiget('/alice/work/', many(20));
+    assert.equal(r.items.length, 20);
+    assert.equal(peak, expected, `asked ${asked}`);
+  }
+});
+
+test('multiget: an error in a later chunk rejects, starts no further chunk, and the earlier chunks were delivered', async () => {
+  let n = 0;
+  const c = setup(async (call) => {
+    n++;
+    if (n === 3) return { status: 500, body: '' };
+    return answerAll(call);
+  }, { multigetFirst: 2, multigetChunk: 2 });
+  const delivered = [];
+  await assert.rejects(c.client.calendarMultiget('/alice/work/', many(10), { onChunk: (ch) => delivered.push(ch.items.length) }), (e) => e instanceof DavError);
+  assert.equal(n, 3, 'no fourth request');
+  assert.deepEqual(delivered, [2, 2]);
+});
+
+test('multiget: a failing onChunk observer does not break the download', async () => {
+  const c = setup(answerAll, { multigetFirst: 2, multigetChunk: 2 });
+  const r = await c.client.calendarMultiget('/alice/work/', many(5), { onChunk: () => { throw new Error('observer'); } });
+  assert.equal(r.items.length, 5);
+});
+
+test('multiget with a yieldFn and an onChunk: one yield per chunk between the parse and the apply, one after the last chunk; none without an observer or without the option', async () => {
+  const log = [];
+  const c = setup(
+    async (call) => {
+      log.push('request');
+      return answerAll(call);
+    },
+    { multigetFirst: 2, multigetSecond: 2, multigetChunk: 2, yieldFn: async () => void log.push('yield') },
+  );
+  await c.client.calendarMultiget('/alice/work/', many(5), { onChunk: () => log.push('chunk') });
+  assert.deepEqual(log, ['request', 'yield', 'chunk', 'request', 'yield', 'chunk', 'request', 'yield', 'chunk', 'yield'], 'the apply (onChunk) never runs in the task of the parse');
+  log.length = 0;
+  await c.client.calendarMultiget('/alice/work/', many(5));
+  assert.deepEqual(log, ['request', 'request', 'request'], 'without onChunk nothing yields');
+  const plain = setup(answerAll, { multigetFirst: 2, multigetChunk: 2 });
+  const r = await plain.client.calendarMultiget('/alice/work/', many(5), { onChunk: () => {} });
+  assert.equal(r.items.length, 5, 'no yieldFn: works as before');
+});
+
+test('multiget: a failing request does not yield after the last chunk, and an empty list yields nothing', async () => {
+  let yields = 0;
+  const c = setup(async () => ({ status: 500, body: '' }), { multigetFirst: 2, multigetChunk: 2, yieldFn: async () => void yields++ });
+  await assert.rejects(c.client.calendarMultiget('/alice/work/', many(4), { onChunk: () => {} }), (e) => e instanceof DavError);
+  assert.equal(yields, 0);
+  const e = setup(answerAll, { yieldFn: async () => void yields++ });
+  await e.client.calendarMultiget('/alice/work/', [], { onChunk: () => {} });
+  assert.equal(yields, 0);
+});
+
+test('REPORT limiter: at most reportLimit REPORTs in flight across collections; PUT and DELETE bypass it', async () => {
+  let reports = 0;
+  let peak = 0;
+  const release = [];
+  const c = setup(async (call) => {
+    if (call.method === 'REPORT') {
+      reports++;
+      peak = Math.max(peak, reports);
+      await new Promise((r) => release.push(r));
+      reports--;
+      return answerAll(call);
+    }
+    return { status: 204, body: '', headers: { etag: '"x"' } };
+  }, { multigetFirst: 2, multigetChunk: 2, multigetParallel: 3, reportLimit: 4 });
+  const a = c.client.calendarMultiget('/alice/work/', many(12, '/alice/work/'));
+  const b = c.client.calendarMultiget('/alice/other/', many(12, '/alice/other/'));
+  for (let i = 0; i < 20; i++) await new Promise((r) => setTimeout(r, 1));
+  assert.equal(reports, 4, 'two calls of 3 chunks each are held to 4');
+  // a write is not queued behind the reports
+  const put = await c.client.putItem('/alice/work/new.ics', EV, { create: true });
+  assert.ok(put);
+  const drain = async () => {
+    for (let i = 0; i < 200 && (release.length || reports); i++) {
+      while (release.length) release.shift()();
+      await new Promise((r) => setTimeout(r, 1));
+    }
+  };
+  await drain();
+  await Promise.all([a, b]);
+  assert.ok(peak <= 4, `peak ${peak}`);
 });

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // A small fake DOM for the widget tests: elements with attributes, classList, bubbling events, a selector
-// engine (tag, #id, .class, [attr], [attr="v"], descendant and comma), <select>, <dialog> with the events a
+// engine (tag, #id, .class, [attr], [attr="v"], descendant and comma), closest(), SVG createElementNS, document-level
+// listeners, <select>, <dialog> with the events a
 // browser fires, focus tracking and style.setProperty. Enough to render the widgets and drive them like a user.
 import { setDocument } from '../../../src/js/ui.js';
 
@@ -205,6 +206,10 @@ export class El {
       return true;
     });
   }
+  closest(sel) {
+    for (let n = this; n && n.nodeType === 1; n = n.parentNode) if (n.matches(sel)) return n;
+    return null;
+  }
   querySelectorAll(sel) {
     return this.all((e) => e.matches(sel));
   }
@@ -276,7 +281,23 @@ export function makeDom() {
     body: null,
     activeElement: null,
     createElement: (tag) => new El(tag, doc),
+    // SVG elements (icons): same fake element, the namespace is remembered
+    createElementNS: (ns, tag) => Object.assign(new El(tag, doc), { namespaceURI: ns }),
     createTextNode: (t) => new Text(t),
+    defaultView: null,
+    docListeners: new Map(),
+    addEventListener(type, fn) {
+      if (!doc.docListeners.has(type)) doc.docListeners.set(type, []);
+      doc.docListeners.get(type).push(fn);
+    },
+    removeEventListener(type, fn) {
+      doc.docListeners.set(type, (doc.docListeners.get(type) || []).filter((f) => f !== fn));
+    },
+    /** Fire a document-level event (pointerdown outside a menu, scroll, ...). */
+    dispatchEvent(ev) {
+      for (const fn of [...(doc.docListeners.get(ev.type) || [])]) fn(ev);
+      return true;
+    },
   };
   doc.body = new El('body', doc);
   doc.activeElement = doc.body;

@@ -1,16 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-// The calendar section of Settings (RUN3 D-R3-9, WP B3b): display time zone, first day of the week, 12 / 24 hour clock,
-// the virtual Birthdays calendar and its duplicate filter. Every choice is per login and applies without a reload:
+// The calendar card of Settings (RUN3 D-R3-9, WP B3b; redesign R4b: setting rows): display time zone, first day of the week, 12 / 24 hour
+// clock (segments), the virtual Birthdays calendar and its duplicate filter (switches). Every choice is per login and applies without a reload:
 //   - the display zone is tzprefs' own pref (`radui.tz.display.<login>`, recents included), read when the calendar mounts;
 //   - the others are `cal.*` preferences of settings/prefs.js, which the calendar screen subscribes to.
 // Nothing here writes to the server: the display zone only changes how times are drawn.
 //
 // Test ids: settings-calendar, settings-tz-display (the zone button; its picker is `zone-picker` / `field-zone-search` /
-// `zone-option`), settings-first-weekday, settings-24h, settings-birthdays, settings-bday-hide-duplicates,
-// settings-cal-status.
+// `zone-option`), settings-first-weekday (a select), settings-24h (segments: settings-24h-auto|24|12), settings-birthdays,
+// settings-bday-hide-duplicates, settings-cal-status.
 
 import { fill, h } from '../../ui.js';
-import { buildField, uniqueId } from '../../widgets/fieldkit.js';
+import { card, srow } from '../../widgets/card.js';
+import { uniqueId } from '../../widgets/fieldkit.js';
+import { choiceSeg } from '../../widgets/seg.js';
 
 // The zone picker and the zone preference need the time model (ical.js): they are loaded when this section is built, not with
 // Settings, so an account that only uses contacts never pays for them until it opens this screen.
@@ -40,7 +42,7 @@ export function calendarSection(env, deps = {}) {
   const { t, app, login, prefs } = env;
   const tp = env.tp || app.tp;
   const lang = app.lang || 'en';
-  const status = h('p', { class: 'settings__note', role: 'status', testid: 'settings-cal-status' });
+  const status = h('p', { class: 'muted small', role: 'status', testid: 'settings-cal-status' });
   const say = (what) => {
     status.textContent = t('settings.cal.saved', { what });
     if (app.feedback && app.feedback.setStatus) app.feedback.setStatus(status.textContent);
@@ -53,7 +55,9 @@ export function calendarSection(env, deps = {}) {
   };
 
   // ---------------------------------------------------------------- display time zone
-  const zoneSlot = h('div', { class: 'settings__zone', testid: 'settings-tz-slot' }, h('p', { class: 'settings__note' }, t('settings.cal.tzLoading')));
+  const zoneId = uniqueId('cal-tz');
+  const zoneHolder = h('div', { class: 'srow__zone', testid: 'settings-tz-slot' }, h('span', { class: 'muted small' }, t('settings.cal.tzLoading')));
+  const zoneRow = srow({ label: t('settings.cal.tz'), help: t('settings.cal.tzHint'), control: zoneHolder, id: zoneId });
   const zoneReady = Promise.all([import('../calendar/tzpicker.js'), import('../../calendar/tzprefs.js')]).then(([picker, zp]) => {
     if (env.disposed && env.disposed()) return null;
     const zone = picker.createZoneField({
@@ -64,68 +68,73 @@ export function calendarSection(env, deps = {}) {
       tp,
       login,
       storage: deps.storage,
-      hint: t('settings.cal.tzHint'),
       deps: { win: deps.win, timers: deps.timers, pick: deps.zonePick },
       onChange: (z) => {
         zp.saveDisplayZone(login, z, { storage: deps.storage });
         say(t('settings.cal.tz'));
       },
     });
-    fill(zoneSlot, zone.el);
+    // the row draws the label and the help; the zone button is the control, named by the label and its own text
+    zone.control.classList.add('ctl-w');
+    zone.control.setAttribute('aria-labelledby', `${zoneRow.labelEl.id} ${zone.control.id}`);
+    fill(zoneHolder, zone.control);
     return zone;
   });
 
-  // ---------------------------------------------------------------- first weekday
+  // ---------------------------------------------------------------- first weekday (a select: eight choices)
   const wdId = uniqueId('cal-fw');
-  const wdSelect = h('select', { class: 'input', id: wdId, testid: 'settings-first-weekday' }, h('option', { value: AUTO }, t('settings.cal.firstWeekday.auto')), ...WEEKDAYS.map((code, i) => h('option', { value: String(i + 1) }, weekdayName(i, lang))));
+  const wdSelect = h('select', { class: 'input ctl-w', id: wdId, testid: 'settings-first-weekday' }, h('option', { value: AUTO }, t('settings.cal.firstWeekday.auto')), ...WEEKDAYS.map((code, i) => h('option', { value: String(i + 1) }, weekdayName(i, lang))));
   const fw = get(PREF.firstWeekday, null);
   wdSelect.value = Number.isInteger(fw) && fw >= 1 && fw <= 7 ? String(fw) : AUTO;
   wdSelect.addEventListener('change', () => {
     put(PREF.firstWeekday, wdSelect.value === AUTO ? null : Number(wdSelect.value));
     say(t('settings.cal.firstWeekday'));
   });
-  const wdField = buildField({ id: wdId, label: t('settings.cal.firstWeekday'), testid: null, control: wdSelect });
+  const wdRow = srow({ label: t('settings.cal.firstWeekday'), control: wdSelect, id: wdId });
+  wdSelect.setAttribute('aria-labelledby', wdRow.labelEl.id);
 
   // ---------------------------------------------------------------- clock
-  const clockId = uniqueId('cal-24h');
-  const clockSelect = h(
-    'select',
-    { class: 'input', id: clockId, testid: 'settings-24h' },
-    h('option', { value: AUTO }, t('settings.cal.clock.auto')),
-    h('option', { value: '24' }, t('settings.cal.clock.24')),
-    h('option', { value: '12' }, t('settings.cal.clock.12')),
-  );
-  clockSelect.value = clockChoice(get(PREF.use24h, null));
-  clockSelect.addEventListener('change', () => {
-    put(PREF.use24h, clockPref(clockSelect.value));
-    say(t('settings.cal.clock'));
+  const clockSeg = choiceSeg({
+    name: 'settings-clock',
+    legend: t('settings.cal.clock'),
+    options: [
+      { value: AUTO, label: t('settings.cal.clock.auto') },
+      { value: '24', label: t('settings.cal.clock.24') },
+      { value: '12', label: t('settings.cal.clock.12') },
+    ],
+    value: clockChoice(get(PREF.use24h, null)),
+    testid: 'settings-24h',
+    optionTestid: (v) => `settings-24h-${v}`,
+    onChange: (choice) => {
+      put(PREF.use24h, clockPref(choice));
+      say(t('settings.cal.clock'));
+    },
   });
-  const clockField = buildField({ id: clockId, label: t('settings.cal.clock'), testid: null, control: clockSelect });
+  const clockRow = srow({ label: t('settings.cal.clock'), help: t('settings.cal.clockHelp'), control: clockSeg.el, id: uniqueId('cal-24h') });
 
-  // ---------------------------------------------------------------- birthdays
-  const check = (testid, label, hint, name, fallback) => {
+  // ---------------------------------------------------------------- birthdays (switches)
+  const toggle = (testid, label, hint, name, fallback) => {
     const id = uniqueId('cal-chk');
-    const box = h('input', { type: 'checkbox', id, testid, checked: get(name, fallback) !== false, 'aria-describedby': `${id}-hint` });
+    const box = h('input', { type: 'checkbox', class: 'switch', id, testid, checked: get(name, fallback) !== false, 'aria-labelledby': `${id}-label`, 'aria-describedby': `${id}-help` });
     box.addEventListener('change', () => {
       put(name, box.checked);
       say(label);
     });
-    return { box, el: h('div', { class: 'check-block' }, h('div', { class: 'check' }, box, h('label', { for: id }, label)), h('p', { class: 'field__hint', id: `${id}-hint` }, hint)) };
+    return { box, row: srow({ label, help: hint, control: box, id }) };
   };
-  const bday = check('settings-birthdays', t('settings.cal.birthdays'), t('settings.cal.birthdaysHint'), PREF.birthdays, true);
-  const dup = check('settings-bday-hide-duplicates', t('settings.cal.hideDup'), t('settings.cal.hideDupHint'), PREF.hideDup, true);
-  if (!prefs) for (const c of [wdSelect, clockSelect, bday.box, dup.box]) c.disabled = true;
+  const bday = toggle('settings-birthdays', t('settings.cal.birthdays'), t('settings.cal.birthdaysHint'), PREF.birthdays, true);
+  const dup = toggle('settings-bday-hide-duplicates', t('settings.cal.hideDup'), t('settings.cal.hideDupHint'), PREF.hideDup, true);
+  if (!prefs) for (const c of [wdSelect, bday.box, dup.box, ...clockSeg.inputs.values()]) c.disabled = true;
 
-  const section = h(
-    'section',
-    { class: 'settings__section', testid: 'settings-calendar', 'aria-labelledby': 'settings-calendar-title' },
-    h('h2', { class: 'section-title', id: 'settings-calendar-title' }, t('settings.cal.title')),
-    h('p', { class: 'settings__note' }, t('settings.cal.explain')),
-    h('div', { class: 'settings__form' }, zoneSlot, wdField.el, clockField.el, bday.el, dup.el),
-    status,
-  );
-  zoneReady.catch(() => fill(zoneSlot, h('p', { class: 'settings__note' }, t('settings.cal.tzFailed'))));
+  const c = card({
+    title: t('settings.cal.title'),
+    titleId: 'settings-calendar-title',
+    testid: 'settings-calendar',
+    bodyClass: 'srows',
+    body: [zoneRow.el, wdRow.el, clockRow.el, bday.row.el, dup.row.el, h('p', { class: 'muted small srows__note' }, t('settings.cal.explain')), status],
+  });
+  zoneReady.catch(() => fill(zoneHolder, h('span', { class: 'muted small' }, t('settings.cal.tzFailed'))));
   /** Resolves with the zone control once it is built (tests). */
-  section.zoneReady = zoneReady;
-  return section;
+  c.el.zoneReady = zoneReady;
+  return c.el;
 }

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Sync scheduler (D-R2-6). It decides WHEN a registered store syncs; the store does the work.
 //
-// Triggers:   entering the screen (when the last successful sync is older than 10 s, or there is none),
-//             window focus, `visibilitychange` to visible, every 60 s while visible, after each write.
+// Triggers:   entering the screen (when the last successful sync is older than 10 s, or there is none, or the store was
+//             hydrated from a cache that no sync has confirmed yet), window focus, `visibilitychange` to visible, the
+//             browser coming back `online`, every 60 s while visible, after each write.
 // Rules:      only registered stores are polled; never two syncs of one store at once; nothing at all
 //             while the page is hidden (the timers are cancelled when it becomes hidden); errors back
 //             off 60 -> 120 -> 300 s for the poll timer, a success resets it; nothing is polled while
@@ -148,8 +149,21 @@ export function createScheduler({ session, doc = null, win = null, now = Date.no
     if (stopped || !visible()) return;
     for (const e of entries.values()) trigger(e, 'focus');
   }
+  // The network is back: sync every registered store at once (nothing re-synced until the next poll before).
+  function onOnline() {
+    if (stopped || !visible()) return;
+    for (const e of entries.values()) {
+      if (e.running) continue;
+      if (e.timer) e.timer();
+      e.timer = null;
+      run(e, 'online');
+    }
+  }
   if (doc) session.listen(doc, 'visibilitychange', onVisibility);
-  if (win) session.listen(win, 'focus', onFocus);
+  if (win) {
+    session.listen(win, 'focus', onFocus);
+    session.listen(win, 'online', onOnline);
+  }
 
   const scheduler = {
     /**
@@ -182,7 +196,8 @@ export function createScheduler({ session, doc = null, win = null, now = Date.no
       const entry = entries.get(store);
       if (!entry || !visible()) return Promise.resolve(null);
       const age = store.lastSync ? now() - store.lastSync : Infinity;
-      if (age > enterMinAgeMs) return run(entry, 'enter');
+      const unconfirmed = Boolean(store.fromCache) && !store.syncedThisSession;
+      if (age > enterMinAgeMs || unconfirmed) return run(entry, 'enter');
       scheduleNext(entry);
       return Promise.resolve(null);
     },

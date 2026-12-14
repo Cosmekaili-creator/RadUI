@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { fire } from '../widgets/_dom.mjs';
 import { mount } from '../../../src/js/views/contacts/screen.js';
+import { cardText } from '../../../src/js/views/contacts/detail.js';
 import { FAMILY, JANE, JOHN, U1, U2, U3, card, doc, flush, q, qa, setup, txt } from './contacts-helpers.mjs';
 
 const fx = (name) => readFileSync(new URL(`../../fixtures/vcf/${name}`, import.meta.url), 'utf8');
@@ -72,7 +73,8 @@ test('detail: links only from the allowlist, anything else is plain text', async
   const s = await setup({ items: { 'jane.vcf': RICH } });
   await show(s, U1);
   const links = detail(s).querySelectorAll('a');
-  const hrefs = links.map((a) => a.getAttribute('href')).filter((h) => !h.startsWith('#'));
+  // the hero's Call and Write buttons repeat the first phone and e-mail links; they are checked on their own
+  const hrefs = links.filter((a) => !['contact-call', 'contact-write'].includes(a.getAttribute('data-testid'))).map((a) => a.getAttribute('href')).filter((h) => !h.startsWith('#'));
   assert.deepEqual(hrefs.sort(), ['https://example.org/jane', 'mailto:jane@example.org', 'tel:+15550100100', 'tel:5550199', 'tel:+15550111'].sort());
   const web = links.find((a) => a.getAttribute('href') === 'https://example.org/jane');
   assert.equal(web.getAttribute('rel'), 'noopener noreferrer');
@@ -301,4 +303,34 @@ test('F1: the phone, e-mail and web links have test ids', async () => {
   assert.equal(qa(s.main, 'contact-email-link').length, 1);
   assert.equal(qa(s.main, 'contact-url-link').length, 1);
   assert.equal(qa(s.main, 'contact-url-link')[0].getAttribute('rel'), 'noopener noreferrer');
+});
+
+test('hero: Call is a tel: link and Write a mailto: link on the preferred entries; no entry, no button', async () => {
+  const s = await setup({ items: { 'jane.vcf': RICH, 'john.vcf': JOHN } });
+  await show(s, U1);
+  const call = q(s.main, 'contact-call');
+  assert.equal(call.tagName, 'A');
+  assert.match(call.getAttribute('href'), /^tel:\+15550100100$/, 'the preferred phone, dialling characters only');
+  const write = q(s.main, 'contact-write');
+  assert.equal(write.getAttribute('href'), 'mailto:jane@example.org');
+  assert.ok(q(s.main, 'contact-copy-card'));
+  const s2 = await setup({ items: { 'jane.vcf': RICH, 'john.vcf': JOHN } });
+  await show(s2, U2);
+  assert.equal(q(s2.main, 'contact-call'), null, 'John has no phone');
+  assert.match(q(s2.main, 'contact-write').getAttribute('href'), /^mailto:john@example\.org$/);
+});
+
+test('cardText: name, role, then one labelled line per phone, e-mail, address and web address', async () => {
+  const s = await setup({ items: { 'jane.vcf': RICH } });
+  await show(s, U1);
+  const m = { name: 'Jane Doe', fields: { title: 'Chief', org: { name: 'Example Org' }, tel: [{ value: '+1 (555) 010-0100', type: ['cell'] }], email: [{ value: 'jane@example.org', type: ['work'] }], adr: [{ value: { street: '12 Main St', code: '12345', locality: 'Town', country: 'Examplia' }, type: ['home'] }], url: [{ value: 'https://example.org/jane' }] } };
+  const lines = cardText(m, s.t).split('\n');
+  assert.equal(lines[0], 'Jane Doe');
+  assert.equal(lines[1], 'Chief, Example Org');
+  assert.equal(lines.length, 6);
+  assert.match(lines[2], /: \+1 \(555\) 010-0100$/);
+  assert.match(lines[3], /: jane@example\.org$/);
+  assert.match(lines[4], /: 12 Main St, 12345 Town, Examplia$/);
+  assert.match(lines[5], /: https:\/\/example\.org\/jane$/);
+  assert.equal(cardText({ name: 'Solo', fields: {} }, s.t), 'Solo');
 });

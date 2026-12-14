@@ -75,7 +75,9 @@ backup `<dir>.before-<tag>-<date>.tar.gz` ([docs/UPGRADE-UI.md](../docs/UPGRADE-
    serving the new app from their cache. Also run
    `rm -f <served dir>/sw-manifest.js` and
    `install -m 0644 deploy/sw-selfdestruct.js <served dir>/sw.js`. That worker deletes the clients' caches,
-   unregisters itself and reloads the pages. Keep it served with `Cache-Control: no-cache` for at least a day
+   unregisters itself and reloads the pages; it also tries to delete the `radui-cache-*` data copies of the origin
+   (best effort: not every browser lists its databases, and the new app deletes a leftover copy at its next start
+   when no credential is remembered). Keep it served with `Cache-Control: no-cache` for at least a day
    (longer for devices opened rarely), then delete `sw.js`.
 3. Check: `curl -sI https://example.org/ui/sw.js` shows `no-cache`; a browser that had the new version open
    reloads onto the old app.

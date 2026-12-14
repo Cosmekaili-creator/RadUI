@@ -17,7 +17,8 @@ e-mail: ask your administrator). Depending on how your account was set up you ei
 space, where you can create address books and calendars, or you only see collections that someone
 shared with you. Sharing is also set up by an administrator; the app shows who a collection is shared
 with, but does not change it. Sign out when you use a shared device; the app then forgets everything it
-loaded. **If your session expires** (for example the administrator disabled the account, or the password
+loaded. **To sign out**, open the account menu (your name at the bottom of the side bar; on a phone the **More**
+tab at the bottom right) and choose **Sign out**. The same menu holds the theme, the language and Settings. **If your session expires** (for example the administrator disabled the account, or the password
 changed), the app takes you back to the sign-in page and **anything you had typed in an open form and not
 saved is discarded**; after signing in again, start the entry again. Save longer edits as you go.
 
@@ -94,9 +95,14 @@ delete something that has changed. Nothing is ever overwritten silently.
 
 The app can be installed on your phone or computer (the browser offers "Install" or "Add to Home
 Screen"). After the first visit it starts without a network connection. **Offline, the app is read-only:**
-the application opens, but contacts and collections are not stored on the device, so there is nothing to
-show except what was already on the screen, and every button that changes data is disabled with the reason.
-When the connection returns the buttons come back.
+the application opens and every button that changes data is disabled with the reason. When the connection
+returns the buttons come back.
+
+If you ticked **Stay signed in** when you signed in, the browser also keeps a copy of your calendars, tasks and
+contacts. The app then starts at once from that copy and only asks the server what changed, and offline you see
+the data as of the last time it was up to date (the status line says so). Without that option nothing is stored
+on the device and offline there is nothing to show except what was already on the screen. The copy is removed
+when you sign out; **Settings, "Clear data stored on this device"** removes it without signing you out.
 
 When a new version of the app is available a banner offers to reload; if you have unsaved edits it asks
 first. Until you reload, the page keeps running the old version, and if another tab already updated,
@@ -105,4 +111,5 @@ saving is paused with "Reload to continue".
 ## Privacy
 
 The app talks only to your own server. It sends no analytics and loads nothing from other sites. Your
-data stays on the server; the device keeps only the app's files.
+data stays on the server; the device keeps only the app's files, and, only if you ticked "Stay signed in", a
+copy of your data that is erased when you sign out. Do not tick it on a shared or public device.

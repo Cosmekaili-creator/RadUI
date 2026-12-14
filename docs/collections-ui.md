@@ -20,22 +20,26 @@ at mount time (`model` is not set in the registry); the import dialog loads it w
 
 ## List
 
-Sections `collection-list-own` and `collection-list-shared` ("Shared with you"). A `collection-row` carries
-`data-href`, `data-kind` (`calendar`, `addressbook`), `data-owner`, `data-level` (`own`, `readwrite`, `read`) and
-`data-components` (lower case, comma separated: `vevent,vtodo`, `vcard`). It shows `collection-name`,
-`collection-type` (Events, Tasks, Events + Tasks, Address book), `collection-count`, `collection-desc`, the badges
-`coll-owner` and `coll-readonly`, `shared-with` and the `collection-tech` details (address, CTag, sync token).
+Page header (`collections-summary`, the primary menu `btn-new-collection` with `btn-new-calendar`, `btn-new-tasklist`,
+`btn-new-addressbook`), a toolbar with the type filter (`collections-filters`: `coll-filter-all|calendar|tasks|addressbook`
+with their `-count`, link rows that navigate with replace) and `collections-search` (`search-toggle` on phones). The
+filter and the search live in the address (`?type=&q=`) and survive the dialog routes. Two tables, `collection-list-own`
+and `collection-list-shared` ("Shared with you"). A `collection-row` carries `data-href`, `data-kind` (`calendar`,
+`addressbook`), `data-owner`, `data-level` (`own`, `readwrite`, `read`) and `data-components` (lower case, comma separated:
+`vevent,vtodo`, `vcard`). It shows the `collection-swatch` (calendars: colour; books: a book mark), `collection-name`,
+`collection-desc`, `collection-type` (Events, Tasks, Events + Tasks, Address book), `collection-count`, `shared-with`
+(own collections) or the chips `coll-owner` and `coll-readonly` / `coll-readwrite` (shared ones), `btn-share` (own only)
+and the row menu `row-menu`.
 
 - **Counts** are a Depth-1 ETag listing, two at a time, started after the list is drawn. While one runs the element has
   `aria-busy="true"`; when it is done `aria-busy="false"` and `data-count="<n>"` (a failed count has `data-state="error"`).
-- **Shared with** is read-only text from `GET grants?owner=<login>` and only on own collections. There is no Share
-  button in this release. When the grants cannot be read the element says so (`data-state="unavailable"`).
-- **Actions** (accessible names carry the collection name): `btn-open-collection` (address books only, to
-  `#/contacts?ab=<href>`), `btn-edit-collection` (owner), `btn-import` (address books and calendars, owner or read-write grantee),
-  `btn-export` (any access), `btn-delete-collection` (owner). A read-only grantee sees Open (address books) and Export.
+- **Shared with** is read-only text from `GET grants?owner=<login>` and only on own collections. The share dialog opens from `btn-share`. When the grants cannot be read the element says so (`data-state="unavailable"`).
+- **Actions** (accessible names carry the collection name): `btn-open-collection` (the name of an address book, to
+  `#/contacts?ab=<href>`); in the row menu `btn-edit-collection` (owner), `btn-import` (address books and calendars, owner or read-write grantee),
+  `btn-export` (any access), `collection-tech` (opens `dialog-collection-tech`: `collection-href`, `collection-ctag`, `collection-sync-token`; route `?dialog=tech`), `btn-delete-collection` (owner). A read-only grantee sees Open (address books) and Export.
   Calendar rows have no Open button. Buttons that write are registered with the write gate (offline,
   read-only): they are disabled and their accessible name explains why.
-- `btn-new-calendar`, `btn-new-addressbook` only when the account has its own space; otherwise `own-space-disabled`.
+- `btn-new-collection` (and its menu) only when the account has its own space; otherwise `own-space-disabled`.
 - States: `collections-empty`, `collections-error` (with `btn-retry`); `data-state` on `collections-screen` is
   `loading`, `ready` or `error`.
 - The list is refreshed on entry, on window focus (at most every 10 s) and after its own writes; it is not polled.

@@ -124,7 +124,8 @@ test('the period heading text: month, a week across two months, a day', () => {
   assert.deepEqual(periodText('week', week, { lang: 'en' }), { main: 'Jun 29 – Jul 5', sub: '2026' });
   const month = periodRange('month', '2026-06-10', { firstWeekday: 1 });
   assert.deepEqual(periodText('month', month), { main: 'June', sub: '2026' });
-  assert.equal(periodText('day', periodRange('day', '2026-06-10')).main, 'Wednesday');
+  assert.deepEqual(periodText('day', periodRange('day', '2026-06-10')), { main: 'Wednesday, June 10', sub: '2026' });
+  assert.deepEqual(periodText('week', week, { lang: 'en', phone: true }), { main: 'June', sub: '' });
   assert.equal(timeText(Date.UTC(2026, 5, 3, 13, 5), { use24h: false }), '01:05 PM');
 });
 
@@ -203,7 +204,7 @@ test('a tentative and a cancelled event say so in words, not only by style', () 
   assert.ok(tent.name.includes('Tentative'));
   const canc = describeOccurrence(occOf(single('c@example.org', 'Off', { extra: 'STATUS:CANCELLED\n' })), cx());
   assert.ok(canc.name.includes('Cancelled'));
-  assert.ok(buildChip(canc, { t, lang: 'en', use24h: true }).classList.contains('chip--cancelled'));
+  assert.ok(buildChip(canc, { t, lang: 'en', use24h: true }).classList.contains('ev--cancelled'));
   assert.ok(buildChip(tent, { t, lang: 'en', use24h: true }).textContent.includes('?'));
 });
 
