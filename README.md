@@ -28,6 +28,26 @@ small admin backend that manages accounts, sub-accounts and sharing by generatin
   one dictionary per language
 - **i18n** - English and French, with a documented way to add languages
 
+## Screenshots
+
+French interface, dark theme; personal data is blurred.
+
+**Calendar** (week view)
+
+![Calendar, week view](docs/screenshots/agenda.webp)
+
+**Tasks**
+
+![Tasks list and task details](docs/screenshots/tasks.webp)
+
+**Contacts**
+
+![Contacts list and contact card](docs/screenshots/contacts.webp)
+
+**Collections**
+
+![Collections with item counts and sharing](docs/screenshots/collections.webp)
+
 ## Licence
 
 Copyright (C) Majorum Network. AGPL-3.0-or-later. See [LICENSE](LICENSE). If you modify RadUI and let
