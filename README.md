@@ -30,8 +30,6 @@ small admin backend that manages accounts, sub-accounts and sharing by generatin
 
 ## Screenshots
 
-French interface, dark theme; personal data is blurred.
-
 **Calendar** (week view)
 
 ![Calendar, week view](docs/screenshots/agenda.webp)
